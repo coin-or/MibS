@@ -20,6 +20,10 @@ import matplotlib as mpl
 
 COLOR_PALETTE = "tab20"
 
+ZERO_GAP = 1e-7
+
+INFINITY = 1e11
+
 
 def get_plot_colors(num_lines, palette=COLOR_PALETTE):
     """
@@ -611,7 +615,7 @@ def dropFilter(df, scenarios, ds):
     df = df.loc[:, scenarios.values()].copy()
     # replace unsolved cases by a large number
     for scn in df.columns:
-        df[scn] = pd.to_numeric(df[scn], errors="coerce").replace(np.nan, 1e11)
+        df[scn] = pd.to_numeric(df[scn], errors="coerce").replace(np.nan, INFINITY)
     # apply index filter on solution time
     df_time = df.xs(
         (ds, "cpu"), level=["datasets", "fields"], axis=1, drop_level=True
@@ -623,12 +627,16 @@ def dropFilter(df, scenarios, ds):
         (ds, "gap"), level=["datasets", "fields"], axis=1, drop_level=True
     ).copy()
     # replace time-limit cases by a large number, except for the ones listed here,
-    # which are still meaningful when a run is not solved. A new measure added later 
-    # is replaced by default, unless added to this list
-    still_meaningful = ["solved", "gap", "root_gap", "100_gap", "objval"]
+    # which are still meaningful when a run is not solved.
+    to_keep = ["solved", "gap", "root_gap", "100_gap", "objval"]
     for scn in df.columns:
-        if scn[2] == ds and scn[3] not in still_meaningful:
-            df.loc[df_solved[scn[:2]] != True, scn] = 1e11
+        if scn[2] == ds and scn[3] not in to_keep:
+            df.loc[df_solved[scn[:2]] != True, scn] = INFINITY
+    # replace 0 gap with a small number to avoid 0/0 in the ratio in baseline
+    gap_cols = ["gap", "root_gap", "100_gap"]
+    for scn in df.columns:
+        if scn[2] == ds and scn[3] in gap_cols:
+            df.loc[df[scn] == 0, scn] = ZERO_GAP
     # df_time = pd.to_numeric(df_time, errors='coerce').replace(np.nan, 36000)
     # filter out cases where time is < 5'' or > 3600'' for all methods
     col_list = df_time.columns.values.tolist()
@@ -820,7 +828,7 @@ def plotCumProf(df_time, df_gap, versions, plotname="cum_profile",
     ax[0].set_xlabel("Time")
     ax[0].set_ylabel("Fraction of instances")
 
-    gap_buckets = np.linspace(0, 100, 1000)
+    gap_buckets = np.linspace(ZERO_GAP, 100, 1000)
 
     for i, col in enumerate(col_list):
         #print(col)
