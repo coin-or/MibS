@@ -675,7 +675,8 @@ def dropFilter(df, scenarios, ds):
 
 def plotPerfProf(
         df, versions, plotname="perf_profile", plottitle="Performance Profile",
-        xmin=0.0, xmax=None, legendnames={}, versionlegend=False
+        xmin=0.0, xmax=None, legendnames={}, versionlegend=False,
+        legendloc="lower right"
 ):
     """
     Generate a performance profile plot for the given dataframe.
@@ -768,12 +769,12 @@ def plotPerfProf(
     ax.set_xlabel("Multiple of virtual best")
     ax.set_ylabel("Fraction of instances")
     ax.legend(
-        loc="lower right",
+        loc=legendloc,
         #bbox_to_anchor=(0.9, 0.9),
         markerscale=1.25,
         frameon=True,
         labelspacing=0.35,
-        fontsize="x-small",
+        fontsize="small",
     )
 
     fig.tight_layout()
@@ -783,7 +784,8 @@ def plotPerfProf(
 
 def plotCumProf(df_time, df_gap, versions, plotname="cum_profile",
                 plottitle = "Cumulative Profile",
-                legendnames={}, versionlegend=False):
+                legendnames={}, versionlegend=False,
+                legendloc="lower right"):
 
     fig = plt.figure()
     gs = fig.add_gridspec(1, 2, wspace=0)
@@ -850,13 +852,16 @@ def plotCumProf(df_time, df_gap, versions, plotname="cum_profile",
 
     ax[1].set_xlim(0.0, 100)
     ax[1].tick_params(axis="both", direction="in", right=True)
-    ax[1].legend(
-        loc="lower right",
+    handles, labels = ax[1].get_legend_handles_labels()
+    legendAx = ax[0] if legendloc.endswith("left") else ax[1]
+    legendAx.legend(
+        handles, labels,
+        loc=legendloc,
         #bbox_to_anchor=(0.9, 0.95),
         markerscale=1.25,
         frameon=True,
         labelspacing=0.35,
-        fontsize="x-small",
+        fontsize="small",
     )
 
     # set other figure elements
@@ -872,7 +877,8 @@ def plotCumProf(df_time, df_gap, versions, plotname="cum_profile",
 def plotBaselineProf(
         df, versions, baseline, plotname="base_profile",
         plottitle="Baseline Profile",
-        xmin=0.0, xmax=None, legendnames={}, versionlegend=False
+        xmin=0.0, xmax=None, legendnames={}, versionlegend=False,
+        legendloc="lower right"
 ):
     """
     Generate a performance profile plot for the given dataframe.
@@ -886,6 +892,7 @@ def plotBaselineProf(
         xmin: the smallest x-ticker to display; set by xlim
         xmax: the largest x-ticker to display; set by xlim
         displaynames: a dictionary contains legend name; using df col name if not given
+        legendloc: corner of the plot the legend is drawn in
     """
 
     fig = plt.figure()
@@ -1002,13 +1009,16 @@ def plotBaselineProf(
     ax[1].set_xlim(1, xmax)
     ax[1].label_outer()
     ax[1].tick_params(axis="both", direction="in", right=True)
-    ax[1].legend(
-        loc="lower right",
-        #bbox_to_anchor=(0.9, 0.05),
+
+    handles, labels = ax[1].get_legend_handles_labels()
+    legendAx = ax[0] if legendloc.endswith("left") else ax[1]
+    legendAx.legend(
+        handles, labels,
+        loc=legendloc,
         markerscale=1.25,
         frameon=True,
         labelspacing=0.35,
-        fontsize="x-small",
+        fontsize="small",
     )
 
     if versionlegend:
@@ -1024,7 +1034,8 @@ def plotBaselineProf(
 def plotBaselineProfSingle(
         df, versions, baseline, plotname="base_profile",
         plottitle="Baseline Profile",
-        xmin=0.0, xmax=None, legendnames={}, versionlegend=False
+        xmin=0.0, xmax=None, legendnames={}, versionlegend=False,
+        legendloc="upper left"
 ):
     """
     Generate a performance profile plot for the given dataframe.
@@ -1118,12 +1129,12 @@ def plotBaselineProfSingle(
         ax.set_xlabel("Ratio of baseline: "+baseline[0])
     ax.set_ylabel("Fraction of instances")
     ax.legend(
-        loc="upper left",
+        loc=legendloc,
         #bbox_to_anchor=(0.9, 0.05),
         markerscale=1.25,
         frameon=True,
         labelspacing=0.35,
-        fontsize="x-small",
+        fontsize="small",
     )
 
     fig.tight_layout()

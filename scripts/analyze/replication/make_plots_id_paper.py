@@ -749,6 +749,8 @@ def make_plots_improving_directions(params, keywords):
         plotname=plotfilepath,
         plottitle = "Baseline Profile"+plottitle,
         xmax=plotCols[col][1],
+        # the curves cover the lower right corner on these instances
+        legendloc = "upper left",
         versionlegend = versionlegend
     )
 
