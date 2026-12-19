@@ -6,7 +6,7 @@
 /*          Ted Ralphs, Lehigh University                                    */
 /*          Sahar Tahernajad, Lehigh University                              */
 /*                                                                           */
-/* Copyright (C) 2007-2019 Lehigh University, Scott DeNegre, and Ted Ralphs. */
+/* Copyright (C) 2007-2023 Lehigh University, Scott DeNegre, and Ted Ralphs. */
 /* All Rights Reserved.                                                      */
 /*                                                                           */
 /* This software is licensed under the Eclipse Public License. Please see    */
@@ -86,7 +86,7 @@ MibSBranchStrategyStrong::createCandBranchObjects(int numPassesLeft, double ub)
     double etol = mibsmodel->etol_;
     int uN = mibsmodel->upperDim_;
     int * upperColInd = mibsmodel->getUpperColInd();
-    int * fixedInd = mibsmodel->fixedInd_;
+    int * varType = mibsmodel->varType_;
     char * colType = mibsmodel->colType_;
 
     // If upper-level variable is fixed -> fixedVar = 1
@@ -169,16 +169,19 @@ MibSBranchStrategyStrong::createCandBranchObjects(int numPassesLeft, double ub)
 		value = saveSolution[i];
 		infeasibility = fabs(floor(value + 0.5) - value);
 		if(branchPar == MibSBranchingStrategyLinking){
-		    if((fixedInd[i] == 1) && (fabs(infeasibility) > etol)){
+		    if((varType[i] == MibSVarLinking) &&
+                       (fabs(infeasibility) > etol)){
 			found = 1;
 			break;
 		    }
-		    if((bS->isLinkVarsFixed_ == true) && (bS->isIntegral_ == false)){
+		    if((bS->isLinkVarsFixed_ == true) &&
+                       (bS->isIntegral_ == false)){
 			if(fabs(infeasibility) > etol){
 			    candidate[i] = 1;
 			}
 		    }
-		    else if((fixedInd[i] == 1) && (((found == 0) &&
+		    else if((varType[i] == MibSVarLinking) &&
+                            (((found == 0) &&
 						    (fixedVar[i] != 1)) ||
 						   (fabs(infeasibility) > etol))){
 			candidate[i] = 1;
@@ -378,8 +381,6 @@ MibSBranchStrategyStrong::createCandBranchObjects(int numPassesLeft, double ub)
         // Strong branching
         //--------------------------------------------------------
         
-        // set true to say look at all even if some fixed (experiment)
-	bool solveAll = false;
 	int saveLimit;
         
 	CoinWarmStart * ws = solver->getWarmStart();
@@ -608,6 +609,9 @@ MibSBranchStrategyStrong::createCandBranchObjects(int numPassesLeft, double ub)
 	    //    node will be reoptimised by the caller.
             //----------------------------------------------
             
+            // set true to say look at all even if some fixed (experiment)
+            bool solveAll = false;
+
 	    if (candStrongs[i].bObject->getUpScore() < ALPS_INFINITY) {
 		if(candStrongs[i].bObject->getDownScore() < ALPS_INFINITY) {
 		    // feasible - no action

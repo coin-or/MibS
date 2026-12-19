@@ -6,13 +6,14 @@
 /*          Ted Ralphs, Lehigh University                                    */
 /*          Sahar Tahernajad, Lehigh University                              */
 /*                                                                           */
-/* Copyright (C) 2007-2019 Lehigh University, Scott DeNegre, and Ted Ralphs. */
+/* Copyright (C) 2007-2023 Lehigh University, Scott DeNegre, and Ted Ralphs. */
 /* All Rights Reserved.                                                      */
 /*                                                                           */
 /* This software is licensed under the Eclipse Public License. Please see    */
 /* accompanying file for terms.                                              */
 /*===========================================================================*/
 
+#include <sstream>
 #include <cmath>
 
 #include "MibSSolution.hpp"
@@ -90,10 +91,10 @@ MibSSolution::print(std::ostream& os) const
 
     std::string inputFormat(localModel_->MibSPar_->entry
 			    (MibSParams::inputFormat));
+   int isInterdict = localModel_->MibSPar_->entry(MibSParams::bilevelProblemType);
    double nearInt = 0.0;
    //int size(localModel_->getNumOrigVars());
    int j(0); 
-
 
    int uN(localModel_->getUpperDim());
    int lN(localModel_->getLowerDim());
@@ -117,20 +118,29 @@ MibSSolution::print(std::ostream& os) const
    }
    */
 
+   if (isInterdict){
+      os << "First stage (interdiction) variable values:" << std::endl;
+   }else{
+      os << "First stage (upper level) variable values:" << std::endl;
+   }
    for(j = 0; j < uN; ++j) {
       index = upperColInd[j];      
       if (values_[index] > 1.0e-15 || values_[index] < -1.0e-15) {
 	 nearInt = floor(values_[index] + 0.5);
 	 if (ALPS_FABS(nearInt - values_[index]) < 1.0e-6) {
-	     if (inputFormat == "indexBased") {
+	     if (!columnName) {
 		 os << "x[" << j << "] = " << nearInt << std::endl;
 	     }
 	     else {
+                if (isInterdict){
+                   os << columnName[index-uN] << " = " << nearInt << std::endl;
+                }else{
 		 os << columnName[index] << " = " << nearInt << std::endl;
 	     }
 	 }
+	 }
 	 else {
-	     if (inputFormat == "indexBased") {
+	     if (!columnName) {
 		 os << "x[" << j << "] = " << values_[index] << std::endl;
 	     }
 	     else {
@@ -140,6 +150,8 @@ MibSSolution::print(std::ostream& os) const
       }
    }
 
+   os << "Second stage (lower level) variable values:" << std::endl;
+   int truncLN(localModel_->getTruncLowerDim());
    for(j = 0; j < lN; ++j) {
       if(numScenarios == 1){
 	  index = lowerColInd[j];
@@ -148,29 +160,109 @@ MibSSolution::print(std::ostream& os) const
 	  index = uN + j;
       }
       if (values_[index] > 1.0e-15 || values_[index] < -1.0e-15) {
+	 std::ostringstream name;
+	 if (!columnName) {
+	    name << "y[" << j << "]";
+	 }else if (numScenarios == 1){
+	    name << columnName[index];
+	 }else{
+	    //In the deterministic equivalent of a stochastic problem, only
+	    //the lower-level variables of the first scenario have names
+	    name << columnName[lowerColInd[j % truncLN]] << "_s"
+		 << j / truncLN + 1;
+	 }
 	 nearInt = floor(values_[index] + 0.5);
 	 if (ALPS_FABS(nearInt - values_[index]) < 1.0e-6) {
-	     if (inputFormat == "indexBased") {
-		 os << "y[" << j << "] = " << nearInt << std::endl;
-	     }
-	     else {
-		 os << columnName[index] <<" = " << nearInt << std::endl;
-	     }
+	    os << name.str() << " = " << nearInt << std::endl;
 	 }
 	 else {
-	     if(inputFormat == "indexBased"){
-		 os << "y[" << j << "] = " << values_[index] << std::endl;
-	     }
-	     else{
-		 os << "y[" << j << "] = " << values_[index] << std::endl;
-	     }
+	    os << name.str() << " = " << values_[index] << std::endl;
 	 }
       }
    }
 
-   std::cout << "Number of problems (VF) solved = " << localModel_->counterVF_ << std::endl;
-   std::cout << "Number of problems (UB) solved = " << localModel_->counterUB_ << std::endl;
-   std::cout << "Time for solving problem (VF) = " << localModel_->timerVF_ << std::endl;
-   std::cout << "Time for solving problem (UB) = " << localModel_->timerUB_ << std::endl;
+  int useBendersInterdictionCut = 
+     localModel_->MibSPar_->entry(MibSParams::useBendersInterdictionCut);
+  int useImprovingSolutionIC =
+     localModel_->MibSPar_->entry(MibSParams::useImprovingSolutionIC);
+  int useImprovingDirectionIC =
+     localModel_->MibSPar_->entry(MibSParams::useImprovingDirectionIC);
+  int useHypercubeIC =
+     localModel_->MibSPar_->entry(MibSParams::useHypercubeIC);
+  int useGeneralizedNoGoodCut = 
+     localModel_->MibSPar_->entry(MibSParams::useGeneralizedNoGoodCut);
+  int useBendersBinaryCut
+     = localModel_->MibSPar_->entry(MibSParams::useBendersBinaryCut);
+  int useIntegerNoGoodCut
+     = localModel_->MibSPar_->entry(MibSParams::useIntegerNoGoodCut);
+
+   os << "Number of problems (VF) solved = " << localModel_->counterVF_
+      << std::endl
+      << "Number of problems (UB) solved = " << localModel_->counterUB_
+      << std::endl
+      << "Time for solving problem (VF) = " << localModel_->timerVF_
+      << std::endl
+      << "Time for solving problem (UB) = " << localModel_->timerUB_
+      << std::endl;
+   if (useBendersInterdictionCut){
+      os << "Number of Benders Interdiction Cuts Generated: "
+         << localModel_->counterBendersInterdict_ << std::endl;
+   }
+   if (useHypercubeIC){
+      os << "Number of Hypercube Intersection Cuts Generated: "
+         << localModel_->counterHypercubeIC_ << std::endl;
+   }
+   if (useGeneralizedNoGoodCut){
+      os << "Number of Generalized No Good Cuts Generated: "
+         << localModel_->counterGeneralizedNoGood_ << std::endl;
+   }
+   if (useBendersBinaryCut){
+      os << "Number of Benders Binary Cuts Generated: "
+         << localModel_->counterBendersBinary_ << std::endl;
+   }
+   if (useIntegerNoGoodCut){
+      os << "Number of Integer No Good Cuts Generated: "
+         << localModel_->counterIntegerNoGood_ << std::endl;
+   }
+   if (useImprovingDirectionIC){
+      os << "Number of IDICs Generated:" << std::endl
+         << "   Full Int IDIC:                " << localModel_->counterXYIntIDIC_
+         << std::endl
+         << "   Linking Int IDIC:             "  << localModel_->counterLIntIDIC_
+         << std::endl
+         << "   Second-level Int IDIC:        "  << localModel_->counterYIntIDIC_
+         << std::endl
+         << "   Fractional IDIC:              "  << localModel_->counterFracIDIC_
+         << std::endl
+         << "Number of IDIC Generation Failures:"  << std::endl
+         << "   Full Int IDIC (Fail):         "  << localModel_->counterXYIntIDICFail_
+         << std::endl
+         << "   Linking Int IDIC (Fail):      "  << localModel_->counterLIntIDICFail_
+         << std::endl
+         << "   Second-level Int IDIC (Fail): "  << localModel_->counterYIntIDICFail_
+         << std::endl
+         << "   Fractional IDIC (Fail):       "  << localModel_->counterFracIDICFail_
+         << std::endl;
+   }
+   if (useImprovingSolutionIC){
+      os << "Number of ISICs Generated:" << std::endl
+         << "   Full Int ISIC:                " << localModel_->counterXYIntISIC_
+         << std::endl
+         << "   Linking Int ISIC:             "  << localModel_->counterLIntISIC_
+         << std::endl
+         << "   Second-level Int ISIC:        "  << localModel_->counterYIntISIC_
+         << std::endl
+         << "   Fractional ISIC:              "  << localModel_->counterFracISIC_
+         << std::endl
+         << "Number of ISIC Generation Failures:"  << std::endl
+         << "   Full Int ISIC (Fail):         "  << localModel_->counterXYIntISICFail_
+         << std::endl
+         << "   Linking Int ISIC (Fail):      "  << localModel_->counterLIntISICFail_
+         << std::endl
+         << "   Second-level Int ISIC (Fail): "  << localModel_->counterYIntISICFail_
+         << std::endl
+         << "   Fractional ISIC (Fail):       "  << localModel_->counterFracISICFail_
+         << std::endl;
+   }
 }
 

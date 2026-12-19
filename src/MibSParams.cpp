@@ -6,7 +6,7 @@
 /*          Ted Ralphs, Lehigh University                                    */
 /*          Sahar Tahernajad, Lehigh University                              */
 /*                                                                           */
-/* Copyright (C) 2007-2019 Lehigh University, Scott DeNegre, and Ted Ralphs. */
+/* Copyright (C) 2007-2023 Lehigh University, Scott DeNegre, and Ted Ralphs. */
 /* All Rights Reserved.                                                      */
 /*                                                                           */
 /* This software is licensed under the Eclipse Public License. Please see    */
@@ -57,8 +57,11 @@ MibSParams::createKeywordList() {
    keys_.push_back(make_pair(std::string("MibS_useUBDecompose"),
 			     AlpsParameter(AlpsBoolPar, useUBDecompose)));
    
+   keys_.push_back(make_pair(std::string("MibS_turnOffDefaultCuts"),
+			     AlpsParameter(AlpsBoolPar, turnOffDefaultCuts)));
+   //legacy parameter name
    keys_.push_back(make_pair(std::string("MibS_turnOffOtherCuts"),
-			     AlpsParameter(AlpsBoolPar, turnOffOtherCuts)));
+			     AlpsParameter(AlpsBoolPar, turnOffDefaultCuts)));
 
    keys_.push_back(make_pair(std::string("MibS_printProblemInfo"),
 			     AlpsParameter(AlpsBoolPar, printProblemInfo)));
@@ -75,6 +78,11 @@ MibSParams::createKeywordList() {
    keys_.push_back(make_pair(std::string("MibS_useProgresHedg"),
 			     AlpsParameter(AlpsBoolPar, useProgresHedg)));
    
+   keys_.push_back(make_pair(std::string("MibS_printParameters"),
+			     AlpsParameter(AlpsBoolPar, printParameters)));
+
+   keys_.push_back(make_pair(std::string("MibS_solveInstance"),
+			     AlpsParameter(AlpsBoolPar, solveInstance)));
 
    //--------------------------------------------------------
    // BoolArrayPar
@@ -101,14 +109,14 @@ MibSParams::createKeywordList() {
    keys_.push_back(make_pair(std::string("MibS_bilevelCutTypes"),
 			     AlpsParameter(AlpsIntPar, bilevelCutTypes)));
    
-   keys_.push_back(make_pair(std::string("MibS_cutStrategy"),
-			     AlpsParameter(AlpsIntPar, cutStrategy)));
+   keys_.push_back(make_pair(std::string("MibS_miblpCutStrategy"),
+			     AlpsParameter(AlpsIntPar, miblpCutStrategy)));
 
    keys_.push_back(make_pair(std::string("MibS_objBoundStrategy"),
 			     AlpsParameter(AlpsIntPar, objBoundStrategy)));
 
-   keys_.push_back(make_pair(std::string("MibS_blisCutStrategy"),
-			     AlpsParameter(AlpsIntPar, blisCutStrategy)));
+   keys_.push_back(make_pair(std::string("MibS_milpCutStrategy"),
+			     AlpsParameter(AlpsIntPar, milpCutStrategy)));
 
    keys_.push_back(make_pair(std::string("MibS_blisBranchStrategy"),
 			     AlpsParameter(AlpsIntPar, blisBranchStrategy)));
@@ -140,54 +148,87 @@ MibSParams::createKeywordList() {
    keys_.push_back(make_pair(std::string("MibS_useGreedyHeuristic"),
 			     AlpsParameter(AlpsIntPar, useGreedyHeuristic)));
 
+   keys_.push_back(make_pair(std::string("MibS_useIntegerNoGoodCut"),
+			     AlpsParameter(AlpsIntPar, useIntegerNoGoodCut)));
+   //legacy parameter name
    keys_.push_back(make_pair(std::string("MibS_usePureIntegerCut"),
-			     AlpsParameter(AlpsIntPar, usePureIntegerCut)));
+			     AlpsParameter(AlpsIntPar, useIntegerNoGoodCut)));
 
    keys_.push_back(make_pair(std::string("MibS_useNoGoodCut"),
 			     AlpsParameter(AlpsIntPar, useNoGoodCut)));
-
+   //legacy parameter name
    keys_.push_back(make_pair(std::string("MibS_useGeneralNoGoodCut"),
-			     AlpsParameter(AlpsIntPar, useGeneralNoGoodCut)));
+			     AlpsParameter(AlpsIntPar, useGeneralizedNoGoodCut)));
+   keys_.push_back(make_pair(std::string("MibS_useGeneralizedNoGoodCut"),
+			     AlpsParameter(AlpsIntPar, useGeneralizedNoGoodCut)));
    
+   keys_.push_back(make_pair(std::string("MibS_useBendersBinaryCut"),
+			     AlpsParameter(AlpsIntPar, useBendersBinaryCut)));
+   //legacy parameter name
    keys_.push_back(make_pair(std::string("MibS_useIncObjCut"),
-			     AlpsParameter(AlpsIntPar, useIncObjCut)));
+			     AlpsParameter(AlpsIntPar, useBendersBinaryCut)));
 
+   keys_.push_back(make_pair(std::string("MibS_useBendersInterdictionCut"),
+			     AlpsParameter(AlpsIntPar, useBendersInterdictionCut)));
+   //legacy parameter name
    keys_.push_back(make_pair(std::string("MibS_useBendersCut"),
-			     AlpsParameter(AlpsIntPar, useBendersCut)));
+			     AlpsParameter(AlpsIntPar, useBendersInterdictionCut)));
 
+   keys_.push_back(make_pair(std::string("MibS_bendersInterdictionCutType"),
+			     AlpsParameter(AlpsIntPar, bendersInterdictionCutType)));
+   //legacy parameter name
    keys_.push_back(make_pair(std::string("MibS_bendersCutType"),
-			     AlpsParameter(AlpsIntPar, bendersCutType)));
+			     AlpsParameter(AlpsIntPar, bendersInterdictionCutType)));
 
-   keys_.push_back(make_pair(std::string("MibS_useIntersectionCut"),
-                             AlpsParameter(AlpsIntPar, useIntersectionCut)));
-
-   //keys_.push_back(make_pair(std::string("MibS_intersectionCutType"),
-   //			     AlpsParameter(AlpsIntPar, intersectionCutType)));
-
+   keys_.push_back(make_pair(std::string("MibS_useImprovingSolutionIC"),
+			     AlpsParameter(AlpsIntPar, useImprovingSolutionIC)));
+   //legacy paramter name
    keys_.push_back(make_pair(std::string("MibS_useTypeIC"),
-			     AlpsParameter(AlpsIntPar, useTypeIC)));
+			     AlpsParameter(AlpsIntPar, useImprovingSolutionIC)));
+
+   keys_.push_back(make_pair(std::string("MibS_ISICGenStrategy"),
+			     AlpsParameter(AlpsIntPar, ISICGenStrategy)));
+
+   keys_.push_back(make_pair(std::string("MibS_useImprovingDirectionIC"),
+			     AlpsParameter(AlpsIntPar, useImprovingDirectionIC)));
+   //legacy parameter name
+   keys_.push_back(make_pair(std::string("MibS_useTypeWatermelon"),
+			     AlpsParameter(AlpsIntPar, useImprovingDirectionIC)));
+
+   keys_.push_back(make_pair(std::string("MibS_IDICGenStrategy"),
+			     AlpsParameter(AlpsIntPar, IDICGenStrategy)));
 
    keys_.push_back(make_pair(std::string("MibS_useTypeWatermelon"),
-			     AlpsParameter(AlpsIntPar, useTypeWatermelon)));
+			     AlpsParameter(AlpsIntPar, useImprovingDirectionIC)));
 
-   keys_.push_back(make_pair(std::string("MibS_useTypeHypercubeIC"),
-			     AlpsParameter(AlpsIntPar, useTypeHypercubeIC)));
+   keys_.push_back(make_pair(std::string("MibS_useHypercubeIC"),
+			     AlpsParameter(AlpsIntPar, useHypercubeIC)));
 
-   keys_.push_back(make_pair(std::string("MibS_useTypeTenderIC"),
-			     AlpsParameter(AlpsIntPar, useTypeTenderIC)));
+   keys_.push_back(make_pair(std::string("MibS_useTenderIC"),
+			     AlpsParameter(AlpsIntPar, useTenderIC)));
 
-   keys_.push_back(make_pair(std::string("MibS_useTypeHybridIC"),
-			     AlpsParameter(AlpsIntPar, useTypeHybridIC)));
+   keys_.push_back(make_pair(std::string("MibS_useHybridIC"),
+			     AlpsParameter(AlpsIntPar, useHybridIC)));
 
-   keys_.push_back(make_pair(std::string("MibS_bilevelFreeSetTypeIC"),
-			     AlpsParameter(AlpsIntPar, bilevelFreeSetTypeIC)));
+   keys_.push_back(make_pair(std::string("MibS_bilevelFreeSetTypeISIC"),
+			     AlpsParameter(AlpsIntPar, bilevelFreeSetTypeISIC)));
 
    //solve lower-level Parameters
+   keys_.push_back(make_pair(std::string("MibS_solveSecondLevelEveryIteration"),
+			     AlpsParameter(AlpsIntPar, solveSecondLevelEveryIteration)));
+
+   keys_.push_back(make_pair(std::string("MibS_solveSecondLevelEveryIterationRoot"),
+			     AlpsParameter(AlpsIntPar,
+                                           solveSecondLevelEveryIterationRoot)));
+
    keys_.push_back(make_pair(std::string("MibS_solveSecondLevelWhenXYVarsInt"),
 			     AlpsParameter(AlpsIntPar, solveSecondLevelWhenXYVarsInt)));
 
    keys_.push_back(make_pair(std::string("MibS_solveSecondLevelWhenXVarsInt"),
 			     AlpsParameter(AlpsIntPar, solveSecondLevelWhenXVarsInt)));
+
+   keys_.push_back(make_pair(std::string("MibS_solveSecondLevelWhenYVarsInt"),
+			     AlpsParameter(AlpsIntPar, solveSecondLevelWhenYVarsInt)));
 
    keys_.push_back(make_pair(std::string("MibS_solveSecondLevelWhenLVarsInt"),
 			     AlpsParameter(AlpsIntPar, solveSecondLevelWhenLVarsInt)));
@@ -289,6 +330,8 @@ MibSParams::createKeywordList() {
    keys_.push_back(make_pair(std::string("MibS_nodeLimitPHSubprob"),
 			     AlpsParameter(AlpsIntPar, nodeLimitPHSubprob)));
 
+   keys_.push_back(make_pair(std::string("MibS_maxCutDepth"),
+   			     AlpsParameter(AlpsIntPar, maxCutDepth)));
    //--------------------------------------------------------
    // String Parameters.
    //--------------------------------------------------------
@@ -316,6 +359,11 @@ MibSParams::createKeywordList() {
    //So the parameter "isSMPSFormat" should be set to true.
    keys_.push_back(make_pair(std::string("MibS_stochasticityType"),
 			     AlpsParameter(AlpsStringPar, stochasticityType)));
+   keys_.push_back(make_pair(std::string("MibS_writeInstanceFile"),
+			     AlpsParameter(AlpsStringPar, writeInstanceFile)));
+
+   keys_.push_back(make_pair(std::string("MibS_writeSolnFile"),
+            AlpsParameter(AlpsStringPar, writeSolnFile)));
 
    //--------------------------------------------------------
    // Double Parameters.
@@ -357,7 +405,7 @@ MibSParams::setDefaultEntries() {
 
    setEntry(useUBDecompose, false);
 
-   setEntry(turnOffOtherCuts, false);
+   setEntry(turnOffDefaultCuts, false);
 
    setEntry(printProblemInfo, true);
 
@@ -366,6 +414,9 @@ MibSParams::setDefaultEntries() {
    setEntry(useNewPureIntCut, false);
 
    setEntry(useProgresHedg, false);
+   setEntry(printParameters, false);
+
+   setEntry(solveInstance, true);
 
    //-------------------------------------------------------------
    // Int Parameters.
@@ -377,17 +428,17 @@ MibSParams::setDefaultEntries() {
 
    setEntry(maxNumActiveCons, BIGCONSTANT);
 
-   setEntry(bilevelProblemType, PARAM_NOTSET);
+   setEntry(bilevelProblemType, GENERAL);
 
    setEntry(bilevelCutTypes, GENERALONLY);
 
-   setEntry(cutStrategy, CUTONLY);
+   setEntry(miblpCutStrategy, BRANCHANDCUT);
 
    setEntry(objBoundStrategy, LPBOUND);
 
-   setEntry(blisCutStrategy, 0);
+   setEntry(milpCutStrategy, MibSMILPCutStrategyNotSet);
 
-   setEntry(blisBranchStrategy, 0);
+   setEntry(blisBranchStrategy, 1);
 
    setEntry(branchStrategy, MibSBranchingStrategyNotSet);
 
@@ -407,49 +458,55 @@ MibSParams::setDefaultEntries() {
 
    setEntry(useGreedyHeuristic, PARAM_NOTSET);
 
-   setEntry(usePureIntegerCut, PARAM_NOTSET);
+   setEntry(useIntegerNoGoodCut, PARAM_NOTSET);
 
    setEntry(useNoGoodCut, PARAM_NOTSET);
 
-   setEntry(useGeneralNoGoodCut, PARAM_NOTSET);
+   setEntry(useGeneralizedNoGoodCut, PARAM_NOTSET);
 
-   setEntry(useIncObjCut, PARAM_NOTSET);
+   setEntry(useBendersBinaryCut, PARAM_NOTSET);
 
-   setEntry(useBendersCut, PARAM_NOTSET);
+   setEntry(useBendersInterdictionCut, PARAM_NOTSET);
 
-   setEntry(bendersCutType, MibSBendersCutTypeJustOneCut);
+   setEntry(bendersInterdictionCutType, MibSBendersInterdictionCutTypeJustOneCut);
 
-   setEntry(useIntersectionCut, PARAM_NOTSET);
+   setEntry(useImprovingSolutionIC, PARAM_NOTSET);
 
-   //setEntry(intersectionCutType, MibSIntersectionCutTypeNotSet);
+   setEntry(ISICGenStrategy, MibSISICGenStrategyNotSet);
 
-   setEntry(useTypeIC, PARAM_NOTSET);
+   setEntry(useImprovingDirectionIC, PARAM_NOTSET);
 
-   setEntry(useTypeWatermelon, PARAM_NOTSET);
+   setEntry(IDICGenStrategy, MibSIDICGenStrategyNotSet);
 
-   setEntry(useTypeHypercubeIC, PARAM_NOTSET);
+   setEntry(useHypercubeIC, PARAM_NOTSET);
 
-   setEntry(useTypeTenderIC, PARAM_NOTSET);
+   setEntry(useTenderIC, PARAM_NOTSET);
 
-   setEntry(useTypeHybridIC, PARAM_NOTSET);
+   setEntry(useHybridIC, PARAM_NOTSET);
 
-   setEntry(bilevelFreeSetTypeIC, MibSBilevelFreeSetTypeICNotSet);
+   setEntry(bilevelFreeSetTypeISIC, MibSBilevelFreeSetTypeISICWithLLOptSol);
 
-   setEntry(solveSecondLevelWhenXYVarsInt, PARAM_NOTSET);
+   setEntry(solveSecondLevelEveryIteration, PARAM_OFF);
 
-   setEntry(solveSecondLevelWhenXVarsInt, PARAM_NOTSET);
+   setEntry(solveSecondLevelEveryIterationRoot, PARAM_OFF);
 
-   setEntry(solveSecondLevelWhenLVarsInt, PARAM_NOTSET);
+   setEntry(solveSecondLevelWhenXYVarsInt, PARAM_ON);
 
-   setEntry(solveSecondLevelWhenLVarsFixed, PARAM_NOTSET);
+   setEntry(solveSecondLevelWhenXVarsInt, PARAM_OFF);
 
-   setEntry(computeBestUBWhenXVarsInt, PARAM_NOTSET);
+   setEntry(solveSecondLevelWhenYVarsInt, PARAM_OFF);
 
-   setEntry(computeBestUBWhenLVarsInt, PARAM_NOTSET);
+   setEntry(solveSecondLevelWhenLVarsInt, PARAM_OFF);
 
-   setEntry(computeBestUBWhenLVarsFixed, PARAM_NOTSET);
+   setEntry(solveSecondLevelWhenLVarsFixed, PARAM_ON);
 
-   setEntry(useLinkingSolutionPool, PARAM_NOTSET);
+   setEntry(computeBestUBWhenXVarsInt, PARAM_OFF);
+
+   setEntry(computeBestUBWhenLVarsInt, PARAM_OFF);
+
+   setEntry(computeBestUBWhenLVarsFixed, PARAM_ON);
+
+   setEntry(useLinkingSolutionPool, PARAM_ON);
 
    setEntry(newPureIntCutDepthLb, -1);
 
@@ -498,6 +555,7 @@ MibSParams::setDefaultEntries() {
    setEntry(iterationLimitPH, ALPS_INT_MAX);
 
    setEntry(nodeLimitPHSubprob, ALPS_INT_MAX);
+   setEntry(maxCutDepth, ALPS_INT_MAX);
 
    //-------------------------------------------------------------
    // Double Parameters
@@ -522,6 +580,9 @@ MibSParams::setDefaultEntries() {
    setEntry(inputFormat, "indexBased");
 
    setEntry(stochasticityType, "deterministic");
+   setEntry(writeInstanceFile, "PARAM_NOTSET");
+
+   setEntry(writeSolnFile, "PARAM_NOTSET");
 }
 
 //#############################################################################

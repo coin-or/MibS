@@ -6,7 +6,7 @@
 /*          Ted Ralphs, Lehigh University                                    */
 /*          Sahar Tahernajad, Lehigh University                              */
 /*                                                                           */
-/* Copyright (C) 2007-2019 Lehigh University, Scott DeNegre, and Ted Ralphs. */
+/* Copyright (C) 2007-2023 Lehigh University, Scott DeNegre, and Ted Ralphs. */
 /* All Rights Reserved.                                                      */
 /*                                                                           */
 /* This software is licensed under the Eclipse Public License. Please see    */
@@ -30,9 +30,9 @@ class MIBSLIB_EXPORT MibSCutGenerator : public BlisConGenerator {
    int auxCount_;
    int maximalCutCount_;
    int numCalledBoundCut_;
-   bool isBigMIncObjSet_;
-   double bigMIncObj_;
-   OsiSolverInterface * watermelonICSolver_;
+   bool isBigMBendBinSet_;
+   double bigMBendBin_;
+   OsiSolverInterface * ImprovingDirectionICSolver_;
    std::vector<int> leafNodeCutTmpHist_; 
     
  public:
@@ -71,7 +71,7 @@ class MIBSLIB_EXPORT MibSCutGenerator : public BlisConGenerator {
    /** Add no-good cuts for binary upper-level variables **/
    int noGoodCut(BcpsConstraintPool &conPool);
 
-   int generalNoGoodCut(BcpsConstraintPool &conPool);
+   int generalizedNoGoodCut(BcpsConstraintPool &conPool);
 
    /** Add Benders-type cuts for interdiction problems **/
    int bendersInterdictionOneCut(BcpsConstraintPool &conPool,
@@ -86,8 +86,9 @@ class MIBSLIB_EXPORT MibSCutGenerator : public BlisConGenerator {
     int intersectionCuts(BcpsConstraintPool &conPool,
 			 double *optLowerSolution, MibSIntersectionCutType ICType);
     /** Helper function for IC*/
-    void findLowerLevelSol(double *uselessIneqs, double *lowerLevelSol, const double *sol,
-			   bool &isTimeLimReached);
+    bool findLowerLevelSolImprovingSolutionIC(double *uselessIneqs,
+                                              double *lowerLevelSol,
+                                              const double *sol);
 
     /** Helper function for IC*/
     bool getAlphaIC(double** extRay, double *uselessIneqs, double* lowerSolution, int numStruct,
@@ -96,12 +97,14 @@ class MIBSLIB_EXPORT MibSCutGenerator : public BlisConGenerator {
     /** Helper function for IC*/
     double solveModelIC(double *uselessIneqs, double *ray, double *rhs, int numNonBasic);
 
-    /** Helper function for watermelon IC **/
-    void findLowerLevelSolWatermelonIC(double *uselessIneqs, double *lowerLevelSol,
-				       double* lpSol, bool &isTimeLimReached);
+    /** Helper function for ImprovingDirectionIC **/
+    bool findLowerLevelSolImprovingDirectionIC(double *uselessIneqs,
+                                               double *lowerLevelSol,
+                                               double* lpSol);
 
-    /** Helper function for watermelon IC*/
-    bool getAlphaWatermelonIC(double** extRay, double *uselessIneqs, double* lowerSolution,
+    /** Helper function for ImprovingDirectionIC*/
+    bool getAlphaImprovingDirectionIC(double** extRay, double *uselessIneqs,
+                                      double* lowerSolution,
 			      int numStruct, int numNonBasic, double* lpSol,
 			      std::vector<double> &alphaVec);
 
@@ -161,23 +164,22 @@ class MIBSLIB_EXPORT MibSCutGenerator : public BlisConGenerator {
    void solveMips(OsiSolverInterface * mipSolver);
   
    /** Add disjunctive cuts for binary upper-level variables **/
-   int incObjCut(BcpsConstraintPool &conPool);
+   int bendersBinaryCut(BcpsConstraintPool &conPool);
 
    /** Add disjunctive cuts for binary upper-level variables (current sol)**/
-   int incObjCutCurrent(BcpsConstraintPool &conPool);
+   int bendersBinaryCutCurrent(BcpsConstraintPool &conPool);
 
    /** Add disjunctive cuts for binary upper-level variables (maximal sol) **/
-   int incObjCutMaximal(BcpsConstraintPool &conPool);
+   int bendersBinaryCutMaximal(BcpsConstraintPool &conPool);
 
-   int generalWeakIncObjCutCurrent(BcpsConstraintPool &conPool);
-
-   double findBigMIncObjCut();
+   /** Solve the big M problem for Benders binary cut **/
+   bool findBigMBendersBinaryCut(double &bigM);
 
    /** Add disjunctive cuts for binary upper-level variables (current sol)**/
-   int weakIncObjCutCurrent(BcpsConstraintPool &conPool);
+   int weakBendersBinaryCutCurrent(BcpsConstraintPool &conPool);
 
    /** Add disjunctive cuts for binary upper-level variables (maximal sol) **/
-   int weakIncObjCutMaximal(BcpsConstraintPool &conPool);
+   int weakBendersBinaryCutMaximal(BcpsConstraintPool &conPool);
 
    /** Use the cut generator LP to find the deepest L and P cut **/
    double * findDeepestLandPCut_ValFunc();

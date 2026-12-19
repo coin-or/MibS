@@ -6,7 +6,7 @@
 /*          Ted Ralphs, Lehigh University                                    */
 /*          Sahar Tahernajad, Lehigh University                              */
 /*                                                                           */
-/* Copyright (C) 2007-2019 Lehigh University, Scott DeNegre, and Ted Ralphs. */
+/* Copyright (C) 2007-2023 Lehigh University, Scott DeNegre, and Ted Ralphs. */
 /* All Rights Reserved.                                                      */
 /*                                                                           */
 /* This software is licensed under the Eclipse Public License. Please see    */
@@ -46,6 +46,7 @@ private:
 
     bool isIntegral_;
     bool isUpperIntegral_;
+    bool isLowerIntegral_;
     bool isLinkVarsIntegral_;
     bool useBilevelBranching_;
     bool isLinkVarsFixed_;
@@ -81,10 +82,11 @@ private:
 public:
    
     MibSBilevel() : isIntegral_(true), isUpperIntegral_(true),
-		    isLinkVarsIntegral_(true), useBilevelBranching_(true),
-		    isLinkVarsFixed_(true), isProvenOptimal_(false),
-		    isLowerSolved_(false), isUBSolved_(false),
-		    shouldPrune_(false), isContainedInLinkingPool_(false),
+                   isLowerIntegral_(false), isLinkVarsIntegral_(true),
+                   useBilevelBranching_(true), isLinkVarsFixed_(true),
+                   isProvenOptimal_(false), isLowerSolved_(false),
+                   isUBSolved_(false), shouldPrune_(false),
+                   isContainedInLinkingPool_(false),
 		    tagInSeenLinkingPool_(MibSLinkingPoolTagIsNotSet),
 		    LPSolStatus_(MibSLPSolStatusUnknown),
 		    linkIntegralCount_(0){
@@ -106,9 +108,15 @@ public:
    
     MibSSolType createBilevel(CoinPackedVector *sol,
 		       MibSModel *mibs=0);
-    MibSSolType checkBilevelFeasiblity(bool isRoot);
-    MibSSolType checkBilevelFeasiblityParallel(bool isRoot);
+    MibSSolType checkBilevelFeasibility(bool isRoot);
+    MibSSolType checkBilevelFeasibilityParallel(bool isRoot);
     void gutsOfDestructor();
+
+    /** Stored optimal value of the LL problem (of the first scenario in
+        the stochastic case) **/
+    double getStoredLowerObjVal() const {
+       return objValVec_.empty() ? 0.0 : objValVec_[0];
+    }
 
 private:
    
@@ -124,7 +132,7 @@ private:
     OsiSolverInterface * setUpModel(OsiSolverInterface * solver,
 				    bool newOsi, int scenarioIndex = 0,
 				    const double *sol = NULL);
-    double getLowerObj(const double * sol, double objSense, double scenarioIndex);
+    double getLowerObj(const double * sol, double objSense, double scenarioIndex = 0);
     int binarySearch(int index,int start, int stop, int * indexArray);
     CoinWarmStart * getWarmStart() {return ws_;}
     void setWarmStart(CoinWarmStart * ws) {ws_ = ws;}

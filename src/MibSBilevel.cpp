@@ -6,7 +6,7 @@
 /*          Ted Ralphs, Lehigh University                                    */
 /*          Sahar Tahernajad, Lehigh University                              */
 /*                                                                           */
-/* Copyright (C) 2007-2019 Lehigh University, Scott DeNegre, and Ted Ralphs. */
+/* Copyright (C) 2007-2023 Lehigh University, Scott DeNegre, and Ted Ralphs. */
 /* All Rights Reserved.                                                      */
 /*                                                                           */
 /* This software is licensed under the Eclipse Public License. Please see    */
@@ -56,7 +56,7 @@ MibSBilevel::createBilevel(CoinPackedVector* sol,
       heuristic_ = new MibSHeuristic(mibs);
   }
 
-  int i(0),j(0);
+  int i(0);
   int N(model_->numVars_);
   int truncLN(model_->getTruncLowerDim());
   int lN(model_->lowerDim_); // lower-level dimension
@@ -66,19 +66,22 @@ MibSBilevel::createBilevel(CoinPackedVector* sol,
   MibSBranchingStrategy branchPar = static_cast<MibSBranchingStrategy>
       (model_->MibSPar_->entry(MibSParams::branchStrategy));
 
-  int solveSecondLevelWhenXYVarsInt(model_->MibSPar_->entry
-			   (MibSParams::solveSecondLevelWhenXYVarsInt));
-  int solveSecondLevelWhenXVarsInt(model_->MibSPar_->entry
-			  (MibSParams::solveSecondLevelWhenXVarsInt));
-  int solveSecondLevelWhenLVarsInt(model_->MibSPar_->entry
-			  (MibSParams::solveSecondLevelWhenLVarsInt));
-  int solveSecondLevelWhenLVarsFixed(model_->MibSPar_->entry
-			    (MibSParams::solveSecondLevelWhenLVarsFixed));
+  bool solveSecondLevelEveryIteration(model_->MibSPar_->entry
+       (MibSParams::solveSecondLevelEveryIteration) == PARAM_ON);
+  bool solveSecondLevelEveryIterationRoot(model_->MibSPar_->entry
+       (MibSParams::solveSecondLevelEveryIterationRoot) == PARAM_ON);
+  bool solveSecondLevelWhenXYVarsInt(model_->MibSPar_->entry
+       (MibSParams::solveSecondLevelWhenXYVarsInt) == PARAM_ON);
+  bool solveSecondLevelWhenXVarsInt(model_->MibSPar_->entry
+       (MibSParams::solveSecondLevelWhenXVarsInt) == PARAM_ON);
+  bool solveSecondLevelWhenYVarsInt(model_->MibSPar_->entry
+       (MibSParams::solveSecondLevelWhenYVarsInt) == PARAM_ON);
+  bool solveSecondLevelWhenLVarsInt(model_->MibSPar_->entry
+       (MibSParams::solveSecondLevelWhenLVarsInt) == PARAM_ON);
+  bool solveSecondLevelWhenLVarsFixed(model_->MibSPar_->entry
+       (MibSParams::solveSecondLevelWhenLVarsFixed) == PARAM_ON);
   int cutStrategy(model_->MibSPar_->entry
-		  (MibSParams::cutStrategy));
-
-  int useLinkingSolutionPool(model_->MibSPar_->entry
-			   (MibSParams::useLinkingSolutionPool));
+		  (MibSParams::miblpCutStrategy));
 
   int maxActiveNodes(model_->MibSPar_->entry
 		     (MibSParams::maxActiveNodes)); 
@@ -101,16 +104,17 @@ MibSBilevel::createBilevel(CoinPackedVector* sol,
   int *indices = sol->getIndices();
   double *values = sol->getElements();
   int numElements(sol->getNumElements()); // number of nonzero elements
-  int * fixedInd = model_->fixedInd_; 
+  int * varType = model_->varType_; 
 
-  if(!upperSolutionOrd_)
+  if(!upperSolutionOrd_){
       upperSolutionOrd_ = new double[uN];
-
-  if(!optUpperSolutionOrd_)
+  }
+  if(!optUpperSolutionOrd_){
       optUpperSolutionOrd_ = new double[uN];
-
-  if(!optLowerSolutionOrd_)
+  }
+  if(!optLowerSolutionOrd_){
       optLowerSolutionOrd_ = new double[lN];
+  }
 
   CoinZeroN(upperSolutionOrd_, uN);
   CoinZeroN(optUpperSolutionOrd_, uN);
@@ -125,6 +129,7 @@ MibSBilevel::createBilevel(CoinPackedVector* sol,
   
   isIntegral_ = true;
   isUpperIntegral_ = true;
+  isLowerIntegral_ = true;
   isLinkVarsIntegral_ = true;
   LPSolStatus_ = MibSLPSolStatusUnknown;
   isLinkVarsFixed_ = true;
@@ -144,7 +149,7 @@ MibSBilevel::createBilevel(CoinPackedVector* sol,
   
   int * lowerColInd = mibs->getLowerColInd();
   int * upperColInd = mibs->getUpperColInd();
-  int index(0), uCount(0), lCount(0);
+  int index(0);
 
   const double *lower = model_->solver()->getColLower();
   const double *upper = model_->solver()->getColUpper();
@@ -156,7 +161,7 @@ MibSBilevel::createBilevel(CoinPackedVector* sol,
     if(binarySearch(0, uN - 1, index, upperColInd) >= 0){
        if(fabs(floor(value + 0.5) - value) > etol){
 #if 1
-	   if(fixedInd[index] == 1){
+	   if(varType[index] == MibSVarLinking){
 	       isLinkVarsIntegral_ = false;
 	   }
 	   if(mibs->solver()->isInteger(index)){
@@ -173,6 +178,7 @@ MibSBilevel::createBilevel(CoinPackedVector* sol,
 	  //This check is failing when Blis has already declared the solution integral
 	  //It's not really needed
 	  if(mibs->solver()->isInteger(index)){
+             isLowerIntegral_ = false;
 	     isIntegral_ = false;
 	     LPSolStatus_ = MibSLPSolStatusInfeasible;
 	  }
@@ -181,14 +187,14 @@ MibSBilevel::createBilevel(CoinPackedVector* sol,
     }
   }
 
-  for(i = 0; i < N; i ++){
-      if(binarySearch(0, uN - 1, i, upperColInd) >= 0){
-	  if((fixedInd[i] == 1) && (fabs(upper[i] - lower[i]) > etol)){
+  for(i = 0; i < uN; i++){
+    index = upperColInd[i];
+    if((varType[index] == MibSVarLinking) &&
+      (fabs(upper[index] - lower[index]) > etol)){
 	      isLinkVarsFixed_ = false;
 	      break;
 	  }
       }
-  }
   
   /* put the solution in order by integers first */
 
@@ -269,7 +275,7 @@ MibSBilevel::createBilevel(CoinPackedVector* sol,
       std::vector<double> linkSol;
       for(i = 0; i < uN; i++){
 	  index = upperColInd[i];
-	  if(fixedInd[index] == 1){
+	  if(varType[index] == MibSVarLinking){
 	      linkSol.push_back(upperSolutionOrd_[i]);
 	  }
       }
@@ -309,24 +315,28 @@ MibSBilevel::createBilevel(CoinPackedVector* sol,
 
   //step 7
   if(!shouldPrune_){
-      if(((tagInSeenLinkingPool_ == MibSLinkingPoolTagLowerIsFeasible)
-	  || (tagInSeenLinkingPool_ == MibSLinkingPoolTagUBIsSolved)) ||
-	 ((!isContainedInLinkingPool_) &&
-	  (((branchPar == MibSBranchingStrategyLinking) &&
-	    (isIntegral_) && (isLinkVarsFixed_)) ||
-	   ((branchPar == MibSBranchingStrategyFractional)
-	    && (isIntegral_)) ||
-	   ((solveSecondLevelWhenXYVarsInt == PARAM_ON) && (isIntegral_)) ||
-	   ((solveSecondLevelWhenXVarsInt == PARAM_ON) && (isUpperIntegral_)) ||
-	   ((solveSecondLevelWhenLVarsInt == PARAM_ON) && (isLinkVarsIntegral_)) ||
-	   ((solveSecondLevelWhenLVarsFixed == PARAM_ON) && (isLinkVarsFixed_ ))))){
+     if((tagInSeenLinkingPool_ == MibSLinkingPoolTagLowerIsFeasible ||
+          tagInSeenLinkingPool_ == MibSLinkingPoolTagUBIsSolved) ||
+         (!isContainedInLinkingPool_ &&
+	  ((branchPar == MibSBranchingStrategyLinking && isIntegral_ &&
+            isLinkVarsFixed_) ||
+	   (branchPar == MibSBranchingStrategyFractional && isIntegral_) ||
+	   (solveSecondLevelEveryIteration) ||
+	   (solveSecondLevelEveryIterationRoot &&
+            model_->activeNode_->getDepth() == 0) ||
+	   (solveSecondLevelWhenXYVarsInt && isIntegral_) ||
+	   (solveSecondLevelWhenXVarsInt && isUpperIntegral_) ||
+	   (solveSecondLevelWhenYVarsInt && isLowerIntegral_) ||
+	   (solveSecondLevelWhenLVarsInt && isLinkVarsIntegral_) ||
+	   (solveSecondLevelWhenLVarsFixed && isLinkVarsFixed_ )))){
 #ifdef _OPENMPMIBS
-	storeSol = checkBilevelFeasiblityParallel(mibs->isRoot_);
+	   storeSol = checkBilevelFeasibilityParallel(mibs->isRoot_);
 #else
-	storeSol = checkBilevelFeasiblity(mibs->isRoot_);
+           storeSol = checkBilevelFeasibility(mibs->isRoot_);
 #endif
       }
   }
+  
   if(cutStrategy == 1){
       useBilevelBranching_ = false;
   }
@@ -343,7 +353,7 @@ MibSBilevel::createBilevel(CoinPackedVector* sol,
 
 //#############################################################################
 MibSSolType
-MibSBilevel::checkBilevelFeasiblity(bool isRoot)
+MibSBilevel::checkBilevelFeasibility(bool isRoot)
 {
     OsiSolverInterface *oSolver = model_->getSolver();
     
@@ -355,8 +365,6 @@ MibSBilevel::checkBilevelFeasiblity(bool isRoot)
 		     (MibSParams::maxThreadsLL));
     int whichCutsLL(model_->MibSPar_->entry
 		    (MibSParams::whichCutsLL));
-    int probType(model_->MibSPar_->entry
-		 (MibSParams::bilevelProblemType));
     std::string feasCheckSolver(model_->MibSPar_->entry
 				(MibSParams::feasCheckSolver));
     MibSBranchingStrategy branchPar = static_cast<MibSBranchingStrategy>
@@ -374,12 +382,12 @@ MibSBilevel::checkBilevelFeasiblity(bool isRoot)
     MibSSolType storeSol(MibSNoSol);
     int truncLN(model_->truncLowerDim_);;
     int lN(model_->lowerDim_); // lower-level dimension
-    int uN(model_->upperDim_); // lower-level dimension
-    int i(0), j(0), k(0),  index(0), length(0), pos(0), begPos(0);
+    int uN(model_->upperDim_); // upper-level dimension
+    int i(0), j(0), k(0), index(0), pos(0), begPos(0);
     int lpStat;
-    int sizeFixedInd(model_->sizeFixedInd_);
+    int sizeLinkVars(model_->sizeLinkVars_);
     double etol(model_->etol_), objVal(0.0), lowerObj(0.0);
-    int * fixedInd = model_->fixedInd_;
+    int * varType = model_->varType_;
     int * lowerColInd = model_->getLowerColInd();
     int * upperColInd = model_->getUpperColInd();
     CoinPackedMatrix *truncMatrixG2 = NULL;
@@ -416,7 +424,7 @@ MibSBilevel::checkBilevelFeasiblity(bool isRoot)
     std::vector<double> linkSol;
     for(i = 0; i < uN; i++){
 	index = upperColInd[i];
-	if(fixedInd[index] == 1){
+	if(varType[index] == MibSVarLinking){
 	    linkSol.push_back(upperSolutionOrd_[i]);
 	}
     }
@@ -427,7 +435,8 @@ MibSBilevel::checkBilevelFeasiblity(bool isRoot)
 	for(i = 0; i < numScenarios; i++){
             remainingTime = timeLimit - model_->broker_->subTreeTimer().getTime();
 	    if(remainingTime <= etol){
-		shouldPrune_ = true;
+		// YX: replace shouldPrune_ by timeout
+		model_->setTimeLimitReached();
 		storeSol = MibSNoSol;
 		goto TERM_CHECKBILEVELFEAS;
 	    }
@@ -460,7 +469,8 @@ MibSBilevel::checkBilevelFeasiblity(bool isRoot)
 
 	    remainingTime = timeLimit - model_->broker_->subTreeTimer().getTime();
 	    if(remainingTime <= etol){
-		shouldPrune_ = true;
+	    // YX: replace shouldPrune_ by timeout
+	    model_->setTimeLimitReached();
 	        storeSol = MibSNoSol;
 	        goto TERM_CHECKBILEVELFEAS;
 	    }
@@ -480,16 +490,13 @@ MibSBilevel::checkBilevelFeasiblity(bool isRoot)
 	    
 	        if (warmStartLL){
 		    sym_set_int_param(env, "keep_warm_start", TRUE);
-		    if (probType == 1){ //Interdiction
 			sym_set_int_param(env, "should_use_rel_br", FALSE);
-		        sym_set_int_param(env, "use_hot_starts", FALSE);
 		        sym_set_int_param(env, "should_warmstart_node", TRUE);
 		        sym_set_int_param(env, "sensitivity_analysis", TRUE);
 		        sym_set_int_param(env, "sensitivity_bounds", TRUE);
 		        sym_set_int_param(env, "set_obj_upper_lim", FALSE);
 		    }
-		}
-		//Always uncomment for debugging!!
+            sym_set_int_param(env, "use_hot_starts", FALSE);
 	        sym_set_dbl_param(env, "time_limit", remainingTime);
 	        sym_set_int_param(env, "do_primal_heuristic", FALSE);
 	        sym_set_int_param(env, "verbosity", -2);
@@ -532,13 +539,26 @@ MibSBilevel::checkBilevelFeasiblity(bool isRoot)
 
 	    //step 8
 	    if (warmStartLL && feasCheckSolver == "SYMPHONY"){
+#if 0
+            // Uncomment to debug warm-starting
+            sym_environment *env = dynamic_cast<OsiSymSolverInterface *> 
+               (lSolver)->getSymphonyEnvironment();
+            sym_write_warm_start_desc(sym_get_warm_start(env, TRUE), "ws.txt");
 		lSolver->resolve();
+            if (lSolver->isProvenOptimal()){
+               double objVal1 = lSolver->getObjValue() * model_->getLowerObjSense();
+               lSolver->branchAndBound();
+               double objVal2 = lSolver->getObjValue() * model_->getLowerObjSense();
+               assert (objVal1 == objVal2);
+            }
+#else
+	    lSolver->resolve();
+#endif       
 	        setWarmStart(lSolver->getWarmStart());
 	    }else{
 		startTimeVF = model_->broker_->subTreeTimer().getTime();
 	        lSolver->branchAndBound();
-		if(0)
-		    lSolver->writeLp("lSolverAfter");
+          //lSolver->writeLp("water");
 	        model_->timerVF_ += model_->broker_->subTreeTimer().getTime() - startTimeVF;
 	    }
   
@@ -552,7 +572,8 @@ MibSBilevel::checkBilevelFeasiblity(bool isRoot)
 #ifdef MIBS_HAS_SYMPHONY
 		if(sym_is_time_limit_reached(dynamic_cast<OsiSymSolverInterface *>
 					     (lSolver)->getSymphonyEnvironment())){
-		shouldPrune_ = true;
+		    // YX: replace shouldPrune_ by timeout
+		    model_->setTimeLimitReached();
 	        storeSol = MibSNoSol;
 	        goto TERM_CHECKBILEVELFEAS;
 		}
@@ -566,7 +587,8 @@ MibSBilevel::checkBilevelFeasiblity(bool isRoot)
 				    (lSolver)->getLpPtr());
 		if((lpStat == CPXMIP_TIME_LIM_FEAS) ||
 		   (lpStat == CPXMIP_TIME_LIM_INFEAS)){
-		    shouldPrune_ = true;
+		    // YX: replace shouldPrune_ by timeout
+		    model_->setTimeLimitReached();
 		    storeSol = MibSNoSol;
 		    goto TERM_CHECKBILEVELFEAS;
 		}
@@ -576,7 +598,7 @@ MibSBilevel::checkBilevelFeasiblity(bool isRoot)
 	    if(!lSolver->isProvenOptimal()){
 		LPSolStatus_ = MibSLPSolStatusInfeasible;
 		isProvenOptimal_ = false;
-	        if(useLinkingSolutionPool){
+	    if(useLinkingSolutionPool && isLinkVarsIntegral_){
 		    //step 10
 		    //Adding x_L to set E
 		    shouldStoreObjValues.push_back(0);
@@ -606,17 +628,27 @@ MibSBilevel::checkBilevelFeasiblity(bool isRoot)
 
 	        const double * values = lSolver->getColSolution();
 
-		if(useLinkingSolutionPool){
-		    begPos = i * truncLN;
-		    if(shouldStoreSolution == true){
-		        std::copy(values, values + lN, shouldStoreValuesLowerSol.begin() + begPos);
+		// YX: round lSolver solution; sol (Relaxation soln) is not rounded?
+		// lSolver contains the lower-level problem of scenario i only
+		begPos = i * truncLN;
+		if(lowerSol == NULL){
+		    lowerSol = new double[lN];
+		    CoinFillN(lowerSol, lN, 0.0);
+		}
+		for (j = 0; j < truncLN; j++){
+		    if ((lSolver->isInteger(j)) &&
+			(((values[j] - floor(values[j])) < etol) ||
+			 ((ceil(values[j]) - values[j]) < etol))){
+			lowerSol[begPos + j] = (double) floor(values[j] + 0.5);
+		    }else{
+			lowerSol[begPos + j] = (double) values[j];
 		    }
-		    else{
-			if(lowerSol == NULL){
-			    lowerSol = new double[lN];
-			    CoinFillN(lowerSol, lN, 0.0);
-			}
-			CoinDisjointCopyN(values, truncLN, lowerSol + begPos);
+		}
+
+		if(useLinkingSolutionPool && isLinkVarsIntegral_){
+		    if(shouldStoreSolution == true){
+			std::copy(lowerSol + begPos, lowerSol + begPos + truncLN,
+				  shouldStoreValuesLowerSol.begin() + begPos);
 		    }
 
 		    //step 12
@@ -628,15 +660,6 @@ MibSBilevel::checkBilevelFeasiblity(bool isRoot)
 			shouldStoreValuesLowerSol.clear();
 		        shouldStoreObjValues.clear();
 		    }
-		}
-		else{
-		    if(lowerSol == NULL){
-			lowerSol = new double[lN];
-		        CoinFillN(lowerSol, lN, 0.0);
-		    }
-		    //memcpy(lowerSol, values, sizeof(double) * lN);
-		    begPos = i * truncLN;
-		    CoinDisjointCopyN(values, truncLN, lowerSol + begPos);
 		}
 
 		if(i == numScenarios - 1){
@@ -664,14 +687,11 @@ MibSBilevel::checkBilevelFeasiblity(bool isRoot)
     }
 
     //step 13
-    if(((!useLinkingSolutionPool) && (isProvenOptimal_)) ||
+    if(((!useLinkingSolutionPool || !isLinkVarsIntegral_) && (isProvenOptimal_)) ||
        ((tagInSeenLinkingPool_ == MibSLinkingPoolTagLowerIsFeasible) ||
 	(tagInSeenLinkingPool_ == MibSLinkingPoolTagUBIsSolved))){
 	
-	//double *lowerSol = new double[lN];
-	//CoinFillN(lowerSol, lN, 0.0);
-
-	if(useLinkingSolutionPool){
+	if(useLinkingSolutionPool && isLinkVarsIntegral_){
 	    //get optimal value  of (VF) from solution pool
 	    //model_->it = seenLinkingSolutions.find(linkSol);
 	    //objVal = model_->it->second.lowerObjVal1;
@@ -719,6 +739,9 @@ MibSBilevel::checkBilevelFeasiblity(bool isRoot)
 	    else{
 		if(lowerSol != NULL){
 		    memcpy(optLowerSolutionOrd_, lowerSol, sizeof(double) * lN);
+	    if(isUpperIntegral_){
+	        storeSol = MibSHeurSol;
+	    }
 		}
 		break;
 	    }
@@ -731,7 +754,7 @@ MibSBilevel::checkBilevelFeasiblity(bool isRoot)
 	       (((branchPar == MibSBranchingStrategyLinking) &&
 		 (isIntegral_) && (isLinkVarsFixed_)) ||
 		((computeBestUBWhenXVarsInt == PARAM_ON) && (isUpperIntegral_)) ||
-		((computeBestUBWhenLVarsInt == PARAM_ON)) ||
+		((computeBestUBWhenLVarsInt == PARAM_ON)  && (isLinkVarsIntegral_)) ||
 		((computeBestUBWhenLVarsFixed == PARAM_ON) && (isLinkVarsFixed_)))){
 		/*if(UBSolver_){
 		    UBSolver_ = setUpUBModel(model_->getSolver(), shouldStoreObjValues,
@@ -751,7 +774,7 @@ MibSBilevel::checkBilevelFeasiblity(bool isRoot)
 	      int numDecomposedProbs(1);
 	      bool useUBDecompose(model_->MibSPar_->entry
 				  (MibSParams::useUBDecompose));
-	      if((numScenarios > 1) && (useUBDecompose == true) && (sizeFixedInd == uN)){
+	      if((numScenarios > 1) && (useUBDecompose == true) && (sizeLinkVars == uN)){
 		numDecomposedProbs = numScenarios;
 		const double *relaxSol = oSolver->getColSolution();
 		const double * uObjCoeffs = oSolver->getObjCoefficients();
@@ -763,13 +786,6 @@ MibSBilevel::checkBilevelFeasiblity(bool isRoot)
 	      }
 
 	      for(i = 0; i < numDecomposedProbs; i++){
-		  remainingTime = timeLimit - model_->broker_->subTreeTimer().getTime();
-		  if(remainingTime <= etol){
-		      shouldPrune_ = true;
-		      storeSol = MibSNoSol;
-		      goto TERM_CHECKBILEVELFEAS;
-		  }
-		  
 		if(numDecomposedProbs == 1){
 		  UBSolver = setUpUBModel(oSolver, shouldStoreObjValues, true);
 		}
@@ -813,15 +829,12 @@ MibSBilevel::checkBilevelFeasiblity(bool isRoot)
 		    UBSolver = setUpDecomposedUBModel(oSolver, shouldStoreObjValues, i,
 						      truncMatrixG2, multA2XOpt);
 		}
-		
-		if(0)
-		    UBSolver->writeLp("UBSolver");
 
 		remainingTime = timeLimit - model_->broker_->subTreeTimer().getTime();
 
 		if(remainingTime <= etol){
-		    shouldPrune_ = true;
-		    storeSol = MibSNoSol;
+		    // YX: replace shouldPrune_ by timeout
+		    model_->setTimeLimitReached();
 		    goto TERM_CHECKBILEVELFEAS;
 		}
 		
@@ -836,7 +849,7 @@ MibSBilevel::checkBilevelFeasiblity(bool isRoot)
 		    // (lSolver)->setSymParam("prep_level", -1);
 		    sym_environment *env = dynamic_cast<OsiSymSolverInterface *>
 			(UBSolver)->getSymphonyEnvironment();
-		    //Always uncomment for debugging!!
+                    sym_set_int_param(env, "use_hot_starts", FALSE);
 		    sym_set_dbl_param(env, "time_limit", remainingTime);
 		    sym_set_int_param(env, "do_primal_heuristic", FALSE);
 		    sym_set_int_param(env, "verbosity", -2);
@@ -882,16 +895,13 @@ MibSBilevel::checkBilevelFeasiblity(bool isRoot)
 		UBSolver->branchAndBound();
 		model_->timerUB_ += model_->broker_->subTreeTimer().getTime() - startTimeUB;
 		model_->counterUB_ ++;
-		if(i == numDecomposedProbs - 1){
-		  isUBSolved_ = true;
-		}
 
 		if(feasCheckSolver == "SYMPHONY"){
 #ifdef MIBS_HAS_SYMPHONY
 		    if(sym_is_time_limit_reached(dynamic_cast<OsiSymSolverInterface *>
 						 (UBSolver)->getSymphonyEnvironment())){
-			shouldPrune_ = true;
-			storeSol = MibSNoSol;
+			// YX: replace shouldPrune_ by timeout
+			model_->setTimeLimitReached();
 			goto TERM_CHECKBILEVELFEAS;
 		    }
 #endif
@@ -904,11 +914,15 @@ MibSBilevel::checkBilevelFeasiblity(bool isRoot)
 					(UBSolver)->getLpPtr());
 		    if((lpStat == CPXMIP_TIME_LIM_FEAS) ||
 		       (lpStat == CPXMIP_TIME_LIM_INFEAS)){
-			shouldPrune_ = true;
-			storeSol = MibSNoSol;
+			// YX: replace shouldPrune_ by timeout
+			model_->setTimeLimitReached();
 			goto TERM_CHECKBILEVELFEAS;
 		    }
 #endif
+		}
+
+		if(i == numDecomposedProbs - 1){
+		  isUBSolved_ = true;
 		}
 
 		if(UBSolver->isProvenOptimal()){
@@ -929,7 +943,7 @@ MibSBilevel::checkBilevelFeasiblity(bool isRoot)
 		    //UBSolver cannot be infeasible
 		    if(numDecomposedProbs > 1){
 			throw CoinError("When all first-level variables are linking, problem UB cannot be infeasible",
-					"checkBilevelFeasiblity", "MibSBilevel");
+					"checkBilevelFeasibility", "MibSBilevel");
 		    }
 		}
 		if(UBSolver){
@@ -975,10 +989,11 @@ MibSBilevel::checkBilevelFeasiblity(bool isRoot)
 		}else{
 		    shouldStoreObjValues.push_back(0);
 		    isProvenOptimal_ = false;
+		    storeSol = MibSNoSol;
 		}
 		//step 22
 		//Adding x_L to set E
-		if(useLinkingSolutionPool){
+		if(useLinkingSolutionPool && isLinkVarsIntegral_){
 		    addSolutionToSeenLinkingSolutionPool
 			(MibSLinkingPoolTagUBIsSolved, shouldStoreValuesUBSol,
 			 shouldStoreObjValues);
@@ -1000,29 +1015,6 @@ MibSBilevel::checkBilevelFeasiblity(bool isRoot)
 		    delete [] multA2XOpt;
 		}
 	    }
-	    else if ((tagInSeenLinkingPool_ != MibSLinkingPoolTagUBIsSolved) ||
-		     ((!useLinkingSolutionPool) && (isUBSolved_))){
-		if(lowerSol != NULL){
-		    for (i = 0; i < lN; i++){
-			if(numScenarios == 1){
-			    index = lowerColInd[i];
-			}
-			else{
-			    index = uN + i;
-			}
-			if ((model_->solver()->isInteger(index)) &&
-			    (((lowerSol[i] - floor(lowerSol[i])) < etol) ||
-			     ((ceil(lowerSol[i]) - lowerSol[i]) < etol))){
-			    optLowerSolutionOrd_[i] = (double) floor(lowerSol[i] + 0.5);
-			}else{
-			    optLowerSolutionOrd_[i] = (double) lowerSol[i];
-			}
-		    }
-		    if(isUpperIntegral_){
-			storeSol = MibSHeurSol;
-		    }
-		}
-	    }
 	}
     }
 
@@ -1035,7 +1027,7 @@ MibSBilevel::checkBilevelFeasiblity(bool isRoot)
 	    
 //#############################################################################
 MibSSolType
-MibSBilevel::checkBilevelFeasiblityParallel(bool isRoot)
+MibSBilevel::checkBilevelFeasibilityParallel(bool isRoot)
 {
   
   OsiSolverInterface *oSolver = model_->getSolver();
@@ -1069,11 +1061,11 @@ MibSBilevel::checkBilevelFeasiblityParallel(bool isRoot)
   int truncLN(model_->truncLowerDim_);;
   int lN(model_->lowerDim_); // lower-level dimension
   int uN(model_->upperDim_); // lower-level dimension
-  int i(0), j(0), k(0), index(0), length(0), pos(0), begPos(0);
+  int i(0), j(0), k(0), index(0), pos(0), begPos(0);
   int lpStat;
-  int sizeFixedInd(model_->sizeFixedInd_);
+  int sizeLinkVars(model_->sizeLinkVars_);
   double etol(model_->etol_), objVal(0.0), lowerObj(0.0);
-  int * fixedInd = model_->fixedInd_;
+  int * varType = model_->varType_;
   int * lowerColInd = model_->getLowerColInd();
   int * upperColInd = model_->getUpperColInd();
   CoinPackedMatrix *truncMatrixG2 = NULL;
@@ -1081,7 +1073,7 @@ MibSBilevel::checkBilevelFeasiblityParallel(bool isRoot)
   //OsiSolverInterface *UBSolver = 0;
   if(clockType != AlpsClockTypeWallClock){
     throw CoinError("AlpsClockType should be wallclock in the parallel mode",
-		    "checkBilevelFeasiblityParallel", "MibSBilevel");
+		    "checkBilevelFeasibilityParallel", "MibSBilevel");
   }
 
   //saharSto: Check these changes
@@ -1096,7 +1088,7 @@ MibSBilevel::checkBilevelFeasiblityParallel(bool isRoot)
   std::vector<double> linkSol;
   for(i = 0; i < uN; i++){
     index = upperColInd[i];
-    if(fixedInd[index] == 1){
+    if(varType[index] == MibSVarLinking){
       linkSol.push_back(upperSolutionOrd_[i]);
     }
   }
@@ -1108,7 +1100,8 @@ MibSBilevel::checkBilevelFeasiblityParallel(bool isRoot)
     for(i = 0; i < numScenarios; i++){
       remainingTime = timeLimit - model_->broker_->subTreeTimer().getWallClock();
       if(remainingTime <= etol){
-	shouldPrune_ = true;
+	// YX: replace shouldPrune_ by timeout
+	model_->setTimeLimitReached();
 	storeSol = MibSNoSol;
 	goto TERM_CHECKBILEVELFEASPARAL;
       }
@@ -1118,7 +1111,8 @@ MibSBilevel::checkBilevelFeasiblityParallel(bool isRoot)
     for(i = 0; i < numScenarios; i++){
       remainingTime = timeLimit - model_->broker_->subTreeTimer().getWallClock();
       if(remainingTime <= etol){
-	shouldPrune_ = true;
+	// YX: replace shouldPrune_ by timeout
+	model_->setTimeLimitReached();
 	storeSol = MibSNoSol;
 	goto TERM_CHECKBILEVELFEASPARAL;
       }
@@ -1135,7 +1129,7 @@ MibSBilevel::checkBilevelFeasiblityParallel(bool isRoot)
 
 	sym_environment *env = dynamic_cast<OsiSymSolverInterface *>
 	  (lSolverVec[i])->getSymphonyEnvironment();
-	//Always uncomment for debugging!!
+	sym_set_int_param(env, "use_hot_starts", FALSE);
 	sym_set_dbl_param(env, "time_limit", remainingTime);
 	sym_set_int_param(env, "do_primal_heuristic", FALSE);
 	sym_set_int_param(env, "verbosity", -2);
@@ -1194,7 +1188,8 @@ MibSBilevel::checkBilevelFeasiblityParallel(bool isRoot)
 #ifdef MIBS_HAS_SYMPHONY
 	if(sym_is_time_limit_reached(dynamic_cast<OsiSymSolverInterface *>
 				     (lSolverVec[i])->getSymphonyEnvironment())){
-	  shouldPrune_ = true;
+	  // YX: replace shouldPrune_ by timeout
+	  model_->setTimeLimitReached();
 	  storeSol = MibSNoSol;
 	  goto TERM_CHECKBILEVELFEASPARAL;
 	}
@@ -1208,7 +1203,8 @@ MibSBilevel::checkBilevelFeasiblityParallel(bool isRoot)
 			    (lSolverVec[i])->getLpPtr());
 	if((lpStat == CPXMIP_TIME_LIM_FEAS) ||
 	   (lpStat == CPXMIP_TIME_LIM_INFEAS)){
-	  shouldPrune_ = true;
+	  // YX: replace shouldPrune_ by timeout
+	  model_->setTimeLimitReached();
 	  storeSol = MibSNoSol;
 	  goto TERM_CHECKBILEVELFEASPARAL;
 	}
@@ -1218,7 +1214,7 @@ MibSBilevel::checkBilevelFeasiblityParallel(bool isRoot)
       if(!lSolverVec[i]->isProvenOptimal()){
 	LPSolStatus_ = MibSLPSolStatusInfeasible;
 	isProvenOptimal_ = false;
-	if(useLinkingSolutionPool){
+	if(useLinkingSolutionPool && isLinkVarsIntegral_){
 	  //step 10
 	  //Adding x_L to set E
 	  shouldStoreObjValues.push_back(0);
@@ -1248,15 +1244,23 @@ MibSBilevel::checkBilevelFeasiblityParallel(bool isRoot)
 
 	const double * values = lSolverVec[i]->getColSolution();
 
-	if(useLinkingSolutionPool){
-	  begPos = i * truncLN;
-	  if(lowerSol == NULL){
-	    lowerSol = new double[lN];
-	    CoinFillN(lowerSol, lN, 0.0);
+	// YX: round lSolver solution; sol (Relaxation soln) is not rounded?
+	begPos = i * truncLN;
+	if(lowerSol == NULL){
+	  lowerSol = new double[lN];
+	  CoinFillN(lowerSol, lN, 0.0);
+	}
+	for (j = 0; j < truncLN; j++){
+	  if ((lSolverVec[i]->isInteger(j)) &&
+	      (((values[j] - floor(values[j])) < etol) ||
+	       ((ceil(values[j]) - values[j]) < etol))){
+	    lowerSol[begPos + j] = (double) floor(values[j] + 0.5);
+	  }else{
+	    lowerSol[begPos + j] = (double) values[j];
 	  }
-	  CoinDisjointCopyN(values, truncLN, lowerSol + begPos);
+	}
 
-
+	if(useLinkingSolutionPool && isLinkVarsIntegral_){
 	  //step 12
 	  //Adding x_L to set E
 	  if(i == numScenarios - 1){
@@ -1266,15 +1270,6 @@ MibSBilevel::checkBilevelFeasiblityParallel(bool isRoot)
 	    shouldStoreValuesLowerSol.clear();
 	    shouldStoreObjValues.clear();
 	  }
-	}
-	else{
-	  if(lowerSol == NULL){
-	    lowerSol = new double[lN];
-	    CoinFillN(lowerSol, lN, 0.0);
-	  }
-	  //memcpy(lowerSol, values, sizeof(double) * lN);
-	  begPos = i * truncLN;
-	  CoinDisjointCopyN(values, truncLN, lowerSol + begPos);
 	}
 
 	if(i == numScenarios - 1){
@@ -1304,14 +1299,14 @@ MibSBilevel::checkBilevelFeasiblityParallel(bool isRoot)
   }
 
   //step 13
-  if(((!useLinkingSolutionPool) && (isProvenOptimal_)) ||
+  if(((!useLinkingSolutionPool || !isLinkVarsIntegral_) && (isProvenOptimal_)) ||
      ((tagInSeenLinkingPool_ == MibSLinkingPoolTagLowerIsFeasible) ||
       (tagInSeenLinkingPool_ == MibSLinkingPoolTagUBIsSolved))){
 
     //double *lowerSol = new double[lN];
     //CoinFillN(lowerSol, lN, 0.0);
 
-    if(useLinkingSolutionPool){
+    if(useLinkingSolutionPool && isLinkVarsIntegral_){
       //get optimal value  of (VF) from solution pool
       //model_->it = seenLinkingSolutions.find(linkSol);
       //objVal = model_->it->second.lowerObjVal1;
@@ -1349,6 +1344,9 @@ MibSBilevel::checkBilevelFeasiblityParallel(bool isRoot)
        else{
 	 if(lowerSol != NULL){
 	   memcpy(optLowerSolutionOrd_, lowerSol, sizeof(double) * lN);
+	   if(isUpperIntegral_){
+	     storeSol = MibSHeurSol;
+	   }
 	 }
 	 break;
        }
@@ -1360,7 +1358,7 @@ MibSBilevel::checkBilevelFeasiblityParallel(bool isRoot)
 	 (((branchPar == MibSBranchingStrategyLinking) &&
 	   (isIntegral_) && (isLinkVarsFixed_)) ||
 	  ((computeBestUBWhenXVarsInt == PARAM_ON) && (isUpperIntegral_)) ||
-	  ((computeBestUBWhenLVarsInt == PARAM_ON)) ||
+	  ((computeBestUBWhenLVarsInt == PARAM_ON) && (isLinkVarsIntegral_)) ||
 	  ((computeBestUBWhenLVarsFixed == PARAM_ON) && (isLinkVarsFixed_)))){
 	double *valuesUB = new double[uN + lN];
 	objVal = 0.0;
@@ -1370,12 +1368,12 @@ MibSBilevel::checkBilevelFeasiblityParallel(bool isRoot)
 	int numDecomposedProbs(1);
 	bool useUBDecompose(model_->MibSPar_->entry
 			    (MibSParams::useUBDecompose));
-	if((useUBDecompose == true) && (sizeFixedInd < uN)){
+	if((useUBDecompose == true) && (sizeLinkVars < uN)){
 	  throw CoinError("UB decomposition can be used for stochastic problems in which all upper level variables are linking ",
-			  "checkBilevelFeasiblityParallel", "MibsBilevel");
+			  "checkBilevelFeasibilityParallel", "MibsBilevel");
 	}
 	
-	if((numScenarios > 1) && (useUBDecompose == true) && (sizeFixedInd == uN)){
+	if((numScenarios > 1) && (useUBDecompose == true) && (sizeLinkVars == uN)){
 	  numDecomposedProbs = numScenarios;
 	  const double *relaxSol = oSolver->getColSolution();
 	  const double * uObjCoeffs = oSolver->getObjCoefficients();
@@ -1389,8 +1387,8 @@ MibSBilevel::checkBilevelFeasiblityParallel(bool isRoot)
 	for(i = 0; i < numDecomposedProbs; i++){
 	  remainingTime = timeLimit - model_->broker_->subTreeTimer().getWallClock();
 	  if(remainingTime <= etol){
-	    shouldPrune_ = true;
-	    storeSol = MibSNoSol;
+	    // YX: replace shouldPrune_ by timeout
+	    model_->setTimeLimitReached();
 	    goto TERM_CHECKBILEVELFEASPARAL;
 	  }
 
@@ -1443,8 +1441,8 @@ MibSBilevel::checkBilevelFeasiblityParallel(bool isRoot)
 	  remainingTime = timeLimit - model_->broker_->subTreeTimer().getWallClock();
 
 	  if(remainingTime <= etol){
-	    shouldPrune_ = true;
-	    storeSol = MibSNoSol;
+	    // YX: replace shouldPrune_ by timeout
+	    model_->setTimeLimitReached();
 	    goto TERM_CHECKBILEVELFEASPARAL;
 	  }
 
@@ -1459,7 +1457,7 @@ MibSBilevel::checkBilevelFeasiblityParallel(bool isRoot)
 	    // (lSolver)->setSymParam("prep_level", -1);
 	    sym_environment *env = dynamic_cast<OsiSymSolverInterface *>
 	      (UBSolverVec[i])->getSymphonyEnvironment();
-	    //Always uncomment for debugging!!
+	    sym_set_int_param(env, "use_hot_starts", FALSE);
 	    sym_set_dbl_param(env, "time_limit", remainingTime);
 	    sym_set_int_param(env, "do_primal_heuristic", FALSE);
 	    sym_set_int_param(env, "verbosity", -2);
@@ -1512,15 +1510,14 @@ MibSBilevel::checkBilevelFeasiblityParallel(bool isRoot)
 	}
 	model_->timerUB_ += model_->broker_->subTreeTimer().getWallClock() - startTimeUB;
 	model_->counterUB_ += numDecomposedProbs;
-        isUBSolved_ = true;
 
 	for(i = 0; i < numDecomposedProbs; i++){ 
 	  if(feasCheckSolver == "SYMPHONY"){
 #ifdef MIBS_HAS_SYMPHONY
 	    if(sym_is_time_limit_reached(dynamic_cast<OsiSymSolverInterface *>
 					 (UBSolverVec[i])->getSymphonyEnvironment())){
-	      shouldPrune_ = true;
-	      storeSol = MibSNoSol;
+	      // YX: replace shouldPrune_ by timeout
+	      model_->setTimeLimitReached();
 	      goto TERM_CHECKBILEVELFEASPARAL;
 	    }
 #endif
@@ -1533,8 +1530,8 @@ MibSBilevel::checkBilevelFeasiblityParallel(bool isRoot)
 				(UBSolverVec[i])->getLpPtr());
 		if((lpStat == CPXMIP_TIME_LIM_FEAS) ||
 		   (lpStat == CPXMIP_TIME_LIM_INFEAS)){
-		  shouldPrune_ = true;
-		  storeSol = MibSNoSol;
+		  // YX: replace shouldPrune_ by timeout
+		  model_->setTimeLimitReached();
 		  goto TERM_CHECKBILEVELFEASPARAL;
 		}
 #endif
@@ -1558,13 +1555,15 @@ MibSBilevel::checkBilevelFeasiblityParallel(bool isRoot)
 	    //UBSolver cannot be infeasible
 	    if(numDecomposedProbs > 1){
 	      throw CoinError("When all first-level variables are linking, problem UB cannot be infeasible",
-			      "checkBilevelFeasiblity", "MibSBilevel");
+			      "checkBilevelFeasibility", "MibSBilevel");
 	    }
 	  }
 	  if(UBSolverVec[i]){
 	    delete UBSolverVec[i];
 	  }
 	}
+
+	isUBSolved_ = true;
 
 	if(isUBProvenOptimal){
 	  isProvenOptimal_ = true;
@@ -1596,10 +1595,11 @@ MibSBilevel::checkBilevelFeasiblityParallel(bool isRoot)
 	}else{
 	  shouldStoreObjValues.push_back(0);
 	  isProvenOptimal_ = false;
+	  storeSol = MibSNoSol;
 	}
 	//step 22
 	//Adding x_L to set E
-	if(useLinkingSolutionPool){
+	if(useLinkingSolutionPool && isLinkVarsIntegral_){
 	  addSolutionToSeenLinkingSolutionPool
 	    (MibSLinkingPoolTagUBIsSolved, shouldStoreValuesUBSol,
 	     shouldStoreObjValues);
@@ -1619,24 +1619,6 @@ MibSBilevel::checkBilevelFeasiblityParallel(bool isRoot)
 	}
 	if(multA2XOpt){
 	  delete [] multA2XOpt;
-	}
-      }
-      else if ((tagInSeenLinkingPool_ != MibSLinkingPoolTagUBIsSolved) ||
-	       ((!useLinkingSolutionPool) && (isUBSolved_))){
-	if(lowerSol != NULL){
-	  for (i = 0; i < lN; i++){
-	    index = uN + i;
-	    if ((model_->solver()->isInteger(index)) &&
-		(((lowerSol[i] - floor(lowerSol[i])) < etol) ||
-		 ((ceil(lowerSol[i]) - lowerSol[i]) < etol))){
-	      optLowerSolutionOrd_[i] = (double) floor(lowerSol[i] + 0.5);
-	    }else{
-	      optLowerSolutionOrd_[i] = (double) lowerSol[i];
-	    }
-	  }
-	  if(isUpperIntegral_){
-	    storeSol = MibSHeurSol;
-	  }
 	}
       }
     }
@@ -1680,6 +1662,7 @@ MibSBilevel::setUpDecomposedUBModel(OsiSolverInterface * oSolver,
     const double *lpSol = oSolver->getColSolution();
 
     int i(0), j(0);
+    double etol(model_->etol_);
     int rowIndex(0), colIndex(0), tmpIndex(0);
     int numElements(0);
     int uCols(model_->getUpperDim());
@@ -1817,8 +1800,16 @@ MibSBilevel::setUpDecomposedUBModel(OsiSolverInterface * oSolver,
     nSolver->setHintParam(OsiDoReducePrint, true, OsiHintDo);
 
     for(i = 0; i < lRows; i++){
-	nSolver->setRowLower(i, floor(rowLb[i] - upComp[i] + 0.5));
-	nSolver->setRowUpper(i, floor(rowUb[i] - upComp[i] + 0.5));
+	if(fabs(rowLb[i] - upComp[i] - floor(rowLb[i] - upComp[i] + 0.5)) < etol){
+	    nSolver->setRowLower(i, floor(rowLb[i] - upComp[i] + 0.5));
+	}else{
+	    nSolver->setRowLower(i, rowLb[i] - upComp[i]);
+	}
+	if(fabs(rowUb[i] - upComp[i] - floor(rowUb[i] - upComp[i] + 0.5)) < etol){
+	    nSolver->setRowUpper(i, floor(rowUb[i] - upComp[i] + 0.5));
+	}else{
+	    nSolver->setRowUpper(i, rowUb[i] - upComp[i]);
+	}
     }
 
     delete [] integerVars;
@@ -1850,15 +1841,13 @@ MibSBilevel::setUpUBModel(OsiSolverInterface * oSolver,
 
     int numScenarios(model_->getNumScenarios());
     
-    int * fixedInd = model_->fixedInd_;
+    int * varType = model_->varType_;
 
     int i(0), j(0), index1(0), beg(0);
     double value(0.0);
     double minusInf(-1 * oSolver->getInfinity());
 
     int uCols(model_->getUpperDim());
-    int uRows(model_->getOrigUpperRowNum());
-    int lRows(model_->getLowerRowNum());
     int lCols(model_->getLowerDim());
     int truncLCols(model_->getTruncLowerDim());
     int rowNum(model_->getNumOrigCons() + numScenarios);
@@ -1870,8 +1859,6 @@ MibSBilevel::setUpUBModel(OsiSolverInterface * oSolver,
 	double objSense(model_->getLowerObjSense());
 	double uObjSense(1);
         int * lColIndices(model_->getLowerColInd());
-	int * uRowIndices(model_->getOrigUpperRowInd());
-	int * lRowIndices(model_->getLowerRowInd());
 	const double * origColLb(model_->getOrigColLb());
 	const double * origColUb(model_->getOrigColUb());
 	const double * origRowLb(model_->getOrigRowLb());
@@ -1912,7 +1899,7 @@ MibSBilevel::setUpUBModel(OsiSolverInterface * oSolver,
 
 	for(i = 0; i < uCols; i++){
 	    index1 = uColIndices[i];
-	    if(fixedInd[index1] == 1){
+	    if(varType[index1] == MibSVarLinking){
 		colLb[index1] = floor(lpSol[index1] + 0.5);
 	        colUb[index1] = colLb[index1];
 	    }
@@ -2040,7 +2027,7 @@ MibSBilevel::setUpUBModel(OsiSolverInterface * oSolver,
 	}
 	for(i = 0; i < uCols; i++){
 	    index1 = uColIndices[i];
-	    if(fixedInd[index1] == 1){
+	    if(varType[index1] == MibSVarLinking){
 		value = floor(lpSol[index1] + 0.5);
 		nSolver->setColLower(index1, value);
 		nSolver->setColUpper(index1, value);
@@ -2128,8 +2115,8 @@ MibSBilevel::setUpModel(OsiSolverInterface * oSolver, bool newOsi,
 	  else{
 	      index1 = origURows + scenarioIndex * lRows + i;
 	  }
-	  rowLb[i] = floor(origRowLb[index1] + 0.5);
-	  rowUb[i] = floor(origRowUb[index1] + 0.5);
+	  rowLb[i] = origRowLb[index1];
+	  rowUb[i] = origRowUb[index1];
       }
       
      if (feasCheckSolver == "Cbc"){
@@ -2211,7 +2198,7 @@ MibSBilevel::setUpModel(OsiSolverInterface * oSolver, bool newOsi,
 	 numElements = row.getNumElements();
 	 const int *indices = row.getIndices();
 	 const double *elements = row.getElements();
-	 for(j = 0; j < numElements; j++){
+	 for(int j = 0; j < numElements; j++){
 	     pos = binarySearch(0, lCols -1, indices[j], lColIndices);
 	     if(pos >= 0){
 		 rowG2.insert(pos, elements[j]);
@@ -2311,9 +2298,8 @@ MibSBilevel::setUpModel(OsiSolverInterface * oSolver, bool newOsi,
      
   }
   
-#define SYM_VERSION_IS_WS strcmp(SYMPHONY_VERSION, "WS")  
-
-#if SYMPHONY_VERSION_IS_WS
+#if (SYMPHONY_VERSION_MAJOR == 5 && SYMPHONY_VERSION_MINOR >= 7) \
+   || SYMPHONY_VERSION_MAJOR >= 6 
   if (feasCheckSolver == "SYMPHONY" && probType == 1 && warmStartLL &&
       !newOsi && doDualFixing){ //Interdiction
 
@@ -2325,7 +2311,7 @@ MibSBilevel::setUpModel(OsiSolverInterface * oSolver, bool newOsi,
 	getAllKnowledges(AlpsKnowledgeTypeSolution, solutionPool);
 
      const double * sol; 
-     double objval, Ub(objSense*nSolver->getInfinity());
+     double Ub(objSense*nSolver->getInfinity());
      BlisSolution* blisSol;
      std::vector<std::pair<AlpsKnowledge*, double> >::const_iterator si;
      for (si = solutionPool.begin(); si != solutionPool.end(); ++si){
@@ -2454,13 +2440,22 @@ MibSBilevel::setUpModel(OsiSolverInterface * oSolver, bool newOsi,
      /** Correct the row bounds to account for fixed upper-level vars **/
      
      for(i = 0; i < lRows; i++){
+      if(fabs(rowLb[i] - upComp[i] - floor(rowLb[i] - upComp[i] + 0.5)) < etol){
 	 nSolver->setRowLower(i, floor(rowLb[i] - upComp[i] + 0.5));
+      }else{
+         nSolver->setRowLower(i, rowLb[i] - upComp[i]);
+      }
+      if(fabs(rowUb[i] - upComp[i] - floor(rowUb[i] - upComp[i] + 0.5)) < etol){
 	 nSolver->setRowUpper(i, floor(rowUb[i] - upComp[i] + 0.5));
+      }else{
+         nSolver->setRowUpper(i, rowUb[i] - upComp[i]);
+      }
      }
      
      delete [] upComp;
 
-#if SYMPHONY_VERSION_IS_WS
+#if (SYMPHONY_VERSION_MAJOR == 5 && SYMPHONY_VERSION_MINOR >= 7) \
+   || SYMPHONY_VERSION_MAJOR >= 6 
   }
 #endif
 
@@ -2586,9 +2581,8 @@ void
     
     int i(0),index(0);
     int uN(model_->upperDim_);
-    int lN(model_->lowerDim_);
     int * upperColInd = model_->getUpperColInd();
-    int * fixedInd = model_->fixedInd_;
+    int * varType = model_->varType_;
     int solType = static_cast<int>(solTag);
 
     LINKING_SOLUTION linkingSolution;
@@ -2596,7 +2590,7 @@ void
     std::vector<double> linkSol;
     for(i = 0; i < uN; i++){
 	index = upperColInd[i];
-	if(fixedInd[index] == 1){
+	if(varType[index] == MibSVarLinking){
 	    linkSol.push_back(upperSolutionOrd_[i]);
 	}
     }
@@ -2640,6 +2634,10 @@ void
 	    }
 	    break;
 	}
+    case MibSLinkingPoolTagIsNotSet:
+      	throw CoinError("Linking solution pool tag not set as it should be",
+			"addSolutionToSeenLinkingSolutionPool", "MibsBilevel");
+
     }
 }
 	    

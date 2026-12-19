@@ -6,7 +6,7 @@
 /*          Ted Ralphs, Lehigh University                                    */
 /*          Sahar Tahernajad, Lehigh University                              */
 /*                                                                           */
-/* Copyright (C) 2007-2019 Lehigh University, Scott DeNegre, and Ted Ralphs. */
+/* Copyright (C) 2007-2023 Lehigh University, Scott DeNegre, and Ted Ralphs. */
 /* All Rights Reserved.                                                      */
 /*                                                                           */
 /* This software is licensed under the Eclipse Public License. Please see    */
@@ -104,6 +104,9 @@ private:
     /** Number of UL variables **/
     int upperDim_;
 
+    /** Number of UL integer variables **/
+    int numUpperInt_;
+
     /** Number of UL constraints **/
     int upperRowNum_;
 
@@ -115,24 +118,94 @@ private:
 
     /** Truncated number of LL variables **/
     int truncLowerDim_;
+    /** Number of LL integer variables **/
+    int numLowerInt_;
 
     /** Number of LL constraints **/
     int lowerRowNum_;
 
     /** Truncated number of LL constraints **/
     int truncLowerRowNum_;
+    /** YX: Number of LL constraints in problem input file **/
+    int inputLowerRowNum_;
 
     /** Number of structural constraints **/
     int structRowNum_;
 
     /** Size of first-stage variables in second-stage constraints **/
-    int sizeFixedInd_;
+    int sizeLinkVars_;
+
+    /** Alignment between lower and upper objectives **/
+    double objAlignment_;
 
     /** Number of (VF) solved **/
     int counterVF_;
 
     /** Number of (UB) solved **/
     int counterUB_;
+
+    /** Number of IDICs generated when solution is fully integer **/
+    int counterXYIntIDIC_;
+
+    /** Number of IDICs generated when linking variables are integer **/
+    int counterLIntIDIC_;
+
+    /** Number of IDICs generated when lower-level is integer **/
+    int counterYIntIDIC_;
+
+    /** Number of IDICs generated when solutions is fractional **/
+    int counterFracIDIC_;
+
+    /** Number of IDIC fails when solution is fully integer **/
+    int counterXYIntIDICFail_;
+
+    /** Number of IDIC fails when linking variables are integer **/
+    int counterLIntIDICFail_;
+
+    /** Number of IDIC fails when lower-level is integer **/
+    int counterYIntIDICFail_;
+
+    /** Number of IDIC fails when solutions is fractional **/
+    int counterFracIDICFail_;
+
+    /** Number of ISICs generated when solution is fully integer **/
+    int counterXYIntISIC_;
+
+    /** Number of ISICs generated when linking variables are integer **/
+    int counterLIntISIC_;
+
+    /** Number of ISICs generated when lower-level is integer **/
+    int counterYIntISIC_;
+
+    /** Number of ISICs generated when solutions is fractional **/
+    int counterFracISIC_;
+
+    /** Number of ISIC fails when solution is fully integer **/
+    int counterXYIntISICFail_;
+
+    /** Number of ISIC fails when linking variables are integer **/
+    int counterLIntISICFail_;
+
+    /** Number of ISIC fails when lower-level is integer **/
+    int counterYIntISICFail_;
+
+    /** Number of ISIC fails when solutions is fractional**/
+    int counterFracISICFail_;
+
+    /** Number of Benders Interdiction cuts generated **/
+    int counterBendersInterdict_;
+
+    /** Number of Hypercube Intersection cuts generated **/
+    int counterHypercubeIC_;
+
+    /** Number of Generalized No Good cuts generated **/
+    int counterGeneralizedNoGood_;
+
+    /** Number of Benders Binary cuts generated **/
+    int counterBendersBinary_;
+
+    /** Number of Integer No Good cuts generated **/
+    int counterIntegerNoGood_;
 
     /** Time for solving (VF) **/
     double timerVF_;
@@ -151,6 +224,9 @@ private:
 
     /** Determines if all lower-level coefficients are integer or not**/
     bool isLowerCoeffInt_;  
+
+    /** Determines if all lower-level objective coeffs are integer or not**/
+    bool isLowerObjInt_;  
 
     /** Determines if all variables of upper-level problem are binary or not **/
     bool allUpperBin_;
@@ -173,6 +249,48 @@ private:
     /** Determines if matrix G2 is positive or not **/
     bool positiveG2_;
   
+    /** Determines if matrix A1 is positive or not **/
+    bool negativeA1_;
+  
+    /** Determines if matrix A2 is positive or not **/
+    bool negativeA2_;
+
+    /** Determines if matrix G1 is positive or not **/
+    bool negativeG1_;
+
+    /** Determines if matrix G2 is positive or not **/
+    bool negativeG2_;
+   
+    /** Whether signs of coeficients on all lower rows are consistent **/
+    bool lowerRowSignsConsistent_;
+
+    /** Whether signs of coeficients on all upper rows are consistent **/
+    bool upperRowSignsConsistent_;
+
+    /** Whether coefficients in all lower rows are positive **/
+    bool allLowerRowsPositive_;
+
+    /** Whether coefficients in all lower rows are negative **/
+    bool allLowerRowsNegative_;
+
+    /** Whether coefficients in all upper rows are positive **/
+    bool allUpperRowsPositive_;
+
+    /** Whether coefficients in all upper rows are negative **/
+    bool allUpperRowsNegative_;
+
+    /** YX: Determines if time limit is reached or exceeded **/
+    bool timeLimitReached_;
+
+    /** The signs of columns of matrix G2 (for Benders interdiction cut) **/
+    int * colSignsG2_;
+   
+    /** The signs of columns of matrix A2 (for Benders binary cut) **/
+    int * colSignsA2_;
+
+    /** The signs of rows of entire coefficient matrix **/
+    int * rowSigns_;
+   
     /** the left (negative) slope of the lower-level value function **/
     double leftSlope_;
 
@@ -196,11 +314,14 @@ private:
     /** Indices of LL rows **/
     int * lowerRowInd_;
 
+    /** YX: Indices of LL rows in problem input file **/
+    int * inputLowerRowInd_;
+
     /** Indices of structural (non-vub) rows **/
     int * structRowInd_;
 
     /** Indices of first-stage variables in second-stage constraints **/
-    int * fixedInd_;
+    int * varType_;
 
     /** LL objective coefficients **/
     double * lowerObjCoeffs_;
@@ -242,7 +363,7 @@ private:
     CoinPackedMatrix *origConstCoefMatrix_;
     
     //we only fill next three matrices if they are required.
-    //For now, we only need them for generating IC and watermelon IC.
+    //For now, we only need them for generating IC and ImprovingDirectionIC.
     /** matrix of lower-level coefficients(all constraints are 'L') **/
     CoinPackedMatrix *lowerConstCoefMatrix_;
 
@@ -320,6 +441,20 @@ public:
     MibSModel();
     ~MibSModel();
 
+    enum colSign {
+       colSignPositive,
+       colSignNegative,
+       colSignInconsistent,
+       colSignUnknown
+    };
+   
+    enum RowSign {
+       rowSignPositive,
+       rowSignNegative,
+       rowSignInconsistent,
+       rowSignUnknown
+    };
+   
     /** Read in the problem data **/
     void readInstance(const char * dataFile);
 
@@ -355,9 +490,14 @@ public:
 
     /** Set the truncated lower-level dimension **/
     inline void setTruncLowerDim(int val) {truncLowerDim_ = val;}
+    /** Set the number of lower-level integer variables **/
+    inline void setNumLowerInt(int val) {numLowerInt_ = val;}
 
     /** Set the upper-level dimension **/
     inline void setUpperDim(int val) {upperDim_ = val;}
+
+    /** Set the number of upper-level integer variables **/
+    inline void setNumUpperInt(int val) {numUpperInt_ = val;}
 
     /** Set the upper-level row number **/
     inline void setUpperRowNum(int val) {upperRowNum_ = val;}
@@ -379,6 +519,18 @@ public:
 
     /** Set the interdiction budget **/
     inline void setInterdictBudget(double val) {interdictBudget_ = val;}
+
+    /** Query whether the problem is interdiction **/
+    inline bool isInterdictionProblem() {return isInterdict_;}
+
+    /** Set whether the problem is interdiction **/
+    inline void setInterdictionProblem(bool b = true) {isInterdict_ = b;}
+
+    /** Query whether the time limit is reached **/
+    inline bool isTimeLimitReached() {return timeLimitReached_;}
+
+    /** Set whether the time limit is reached **/
+    inline void setTimeLimitReached(bool b = true) {timeLimitReached_ = b;}
 
     /** Set UL column indices **/
     void setUpperColInd(int *ptr) {upperColInd_ = ptr;} 
@@ -443,6 +595,11 @@ public:
 
     /** Set pointer to the matrix of UL vars in LL problem for all scenarios **/
     void setStocA2Matrix(CoinPackedMatrix *ptr) {stocA2Matrix_ = ptr;}
+    /** Whether to actually solve the instance **/
+    bool shouldInvokeSolver()
+    {
+	return MibSPar_->entry(MibSParams::solveInstance);
+    }
   
     /** Get the upper-level file **/
     std::string getUpperFile() {return ulDataFile_;}
@@ -476,9 +633,14 @@ public:
 
     /** Get the truncated lower-level dimension **/
     int getTruncLowerDim() {return truncLowerDim_;}
+    /** Get the number of lower-level integer **/
+    int getNumLowerInt() {return numLowerInt_;}
 
     /** Get the upper-level dimension **/
     int getUpperDim() {return upperDim_;}
+
+    /** Get the number of upper-level integer **/
+    int getNumUpperInt() {return numUpperInt_;}
 
     /** Get the number of original variables **/
     int getNumOrigVars() {return numOrigVars_;}
@@ -520,7 +682,7 @@ public:
     int * getLowerRowInd() {return lowerRowInd_;}
 
     /** Get pointer to the UL columns in LL problem array **/
-    int * getFixedInd() {return fixedInd_;}
+    int * getVarType() {return varType_;}
 
     /** Get pointer to the array of original column lower bounds **/
     double * getOrigColLb() const {return origColLb_;}
@@ -601,6 +763,10 @@ public:
 			   int numCols, int numRows, double infinity,
 			   const char *rowSense);
 
+    /** Write auxiliary data file **/
+    int writeAuxiliaryData(std::string filename, bool wName = false, 
+        std::string instPath = "", std::string cmtStr = "");
+    
     /** Set auxiliary data directly when using MibS as a library **/
     void loadAuxiliaryData(int lowerColNum, int lowerRowNum,
 			   const int *lowerColInd,
@@ -653,6 +819,9 @@ public:
     /** Read in Alps, Blis, MibS parameters. */
     virtual void readParameters(const int argnum, const char * const *arglist);
 
+    /** Write out parameters. */
+    virtual void writeParameters(std::ostream& outstream) const;
+
     /** Pack MibS portion of the model into an encoded object. */
     AlpsReturnStatus encodeMibS(AlpsEncoded *encoded) const;
   
@@ -666,16 +835,24 @@ public:
     virtual void decodeToSelf(AlpsEncoded&);
 
     /** Determine the list of first-stage variables participate in second-stage constraints */
-    void setRequiredFixedList(const CoinPackedMatrix *newMatrix);
+    void setVarTypes();
 
     /** Determines the properties of instance. */
-    void instanceStructure(const CoinPackedMatrix *newMatrix, const double* rowLB,
-			   const double* rowUB, const char *rowSense);
-                                                                                                                                                               
+    void analyzeStructure();
+
+    /** Adjust parameters based on structure. */
+    void adjustParameters();
+
+    /** Print problem information. */
+    void printProblemInfo();
+
     AlpsTreeNode * createRoot();
 
     virtual bool setupSelf();
   
+    /** Preprocessing the model. */
+    virtual void preprocess();
+
     void setBounds();
 
     void setProblemType();

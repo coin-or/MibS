@@ -6,7 +6,7 @@
 /*          Ted Ralphs, Lehigh University                                    */
 /*          Sahar Tahernajad, Lehigh University                              */
 /*                                                                           */
-/* Copyright (C) 2007-2019 Lehigh University, Scott DeNegre, and Ted Ralphs. */
+/* Copyright (C) 2007-2023 Lehigh University, Scott DeNegre, and Ted Ralphs. */
 /* All Rights Reserved.                                                      */
 /*                                                                           */
 /* This software is licensed under the Eclipse Public License. Please see    */
@@ -30,6 +30,14 @@
 
 //#############################################################################
 
+enum MibSVarType{
+    MibSVarUpper,
+    MibSVarLinking,
+    MibSVarLower,
+};
+
+//#############################################################################
+
 enum MibSSolType{
     MibSNoSol = -1,
     MibSRelaxationSol,
@@ -38,10 +46,22 @@ enum MibSSolType{
 
 //#############################################################################
 
+enum MibSMILPCutStrategy{
+   MibSMILPCutStrategyNotSet = -2,
+   MibSMILPCutStrategyDefault,         //blisCutStrategyNotSet 
+   MibSMILPCutStrategyNone,             //blisCutStrategyNone
+   MibSMILPCutStrategyRoot,            //blisCutStrategyRoot
+   MibSMILPCutStrategyAuto,            //blisCutStrategyAuto 
+   MibSMILPCutStrategyPeriodic         //blisCutStrategyPeriodic
+};
+
+//#############################################################################
+
 enum MibSBranchingStrategy{
     MibSBranchingStrategyNotSet = -1,
     MibSBranchingStrategyFractional,
-    MibSBranchingStrategyLinking
+    MibSBranchingStrategyLinking,
+    MibSBranchingStrategyLower
 };
  
 //#############################################################################
@@ -63,28 +83,52 @@ enum MibSLinkingPoolTag{
 
 //#############################################################################
 
-enum MibSBendersCutType{
-    MibSBendersCutTypeJustOneCut = 0,
-    MibSBendersCutTypeMultipleCuts
+enum MibSBendersInterdictionCutType{
+    MibSBendersInterdictionCutTypeJustOneCut = 0,
+    MibSBendersInterdictionCutTypeMultipleCuts
 };
 
 //#############################################################################
 
 enum MibSIntersectionCutType{
     MibSIntersectionCutTypeNotSet = 0,
-    MibSIntersectionCutTypeIC,
-    MibSIntersectionCutTypeWatermelon,
-    MibSIntersectionCutTypeHypercubeIC,
-    MibSIntersectionCutTypeTenderIC,
-    MibSIntersectionCutTypeHybridIC
+    MibSIntersectionCutImprovingSolution,
+    MibSIntersectionCutImprovingDirection,
+    MibSIntersectionCutHypercube,
+    MibSIntersectionCutTender,
+    MibSIntersectionCutHybrid
 };
 
 //#############################################################################
 
-enum MibSBilevelFreeSetTypeIC{
-    MibSBilevelFreeSetTypeICNotSet = -1,
-    MibSBilevelFreeSetTypeICWithLLOptSol,
-    MibSBilevelFreeSetTypeICWithNewLLSol
+enum MibSBilevelFreeSetTypeISIC{
+    MibSBilevelFreeSetTypeISICNotSet = -1,
+    MibSBilevelFreeSetTypeISICWithLLOptSol,
+    MibSBilevelFreeSetTypeISICWithNewLLSol
+};
+
+//#############################################################################
+
+enum MibSIDICGenStrategy{
+    MibSIDICGenStrategyNotSet = -1,
+    MibSIDICGenStrategyAlways,
+    MibSIDICGenStrategyAlwaysRoot,
+    MibSIDICGenStrategyXYInt,
+    MibSIDICGenStrategyLInt,
+    MibSIDICGenStrategyYInt,
+    MibSIDICGenStrategyYLInt
+};
+
+//#############################################################################
+
+enum MibSISICGenStrategy{
+    MibSISICGenStrategyNotSet = -1,
+    MibSISICGenStrategyAlways,
+    MibSISICGenStrategyAlwaysRoot,
+    MibSISICGenStrategyXYInt,
+    MibSISICGenStrategyLInt,
+    MibSISICGenStrategyYInt,
+    MibSISICGenStrategyYLInt,
 };
 
 //#############################################################################
