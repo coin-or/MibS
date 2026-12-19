@@ -2063,7 +2063,6 @@ MibSBilevel::setUpModel(OsiSolverInterface * oSolver, bool newOsi,
 
   OsiSolverInterface * nSolver;
 
-  bool signsChanged(false);
   double etol(model_->etol_);
   int i(0), j(0), index1(0), index2(0);
   double mult(0.0);
@@ -2100,6 +2099,8 @@ MibSBilevel::setUpModel(OsiSolverInterface * oSolver, bool newOsi,
   const char *origRowSense = model_->getOrigRowSense();
   double * rowUb = new double[lRows];
   double * rowLb = new double[lRows];
+  // rowNegated[i]: the solver stores lower-level row i negated (see below)
+  std::vector<bool> rowNegated(lRows, false);
   //CoinZeroN(rowUb, lRows);
   //CoinZeroN(rowLb, lRows);
   //CoinZeroN(colUb, lCols);
@@ -2252,50 +2253,46 @@ MibSBilevel::setUpModel(OsiSolverInterface * oSolver, bool newOsi,
 
   }else{
      nSolver = lSolver_;
-     
-     /*signsChanged = false;
+
+     /* SYMPHONY's presolve turns each >= row into a <= row by negating it.
+	Versions of SYMPHONY before December 2026 leave these rows negated
+	after a solve, and later changes to the row bounds apply to the
+	negated rows. Newer versions turn them back. Ask SYMPHONY how each
+	row is stored now rather than assume either. In the stochastic case,
+	the rows of every scenario have the senses of the first scenario. */
+#ifdef MIBS_HAS_SYMPHONY
      if(feasCheckSolver == "SYMPHONY"){
-	 for(i = 0; i < lRows; i++){
-	     index1 = lRowIndices[i];
-	     if(origRowSense[index1] == 'G'){
-		     signsChanged = true;
-		     break;
+	 sym_environment *env = dynamic_cast<OsiSymSolverInterface *>
+	     (nSolver)->getSymphonyEnvironment();
+	 char *storedSense = new char[lRows];
+	 if(sym_get_row_sense(env, storedSense) ==
+	    FUNCTION_TERMINATED_NORMALLY){
+	     for(i = 0; i < lRows; i++){
+		 rowNegated[i] = ((origRowSense[lRowIndices[i]] == 'G') &&
+				  (storedSense[i] == 'L'));
 	     }
 	 }
+	 delete [] storedSense;
      }
+#endif
 
-     if(!signsChanged){
-	 for(i = 0; i < lRows; i++){
-	     if(numScenarios == 1){
-		 index1 = lRowIndices[i];
-	     }
-	     else{
-		 index1 = origURows + scenarioIndex * lRows + i;
-	     }
+     for(i = 0; i < lRows; i++){
+	 if(numScenarios == 1){
+	     index1 = lRowIndices[i];
+	 }
+	 else{
+	     index1 = origURows + scenarioIndex * lRows + i;
+	 }
+	 if(rowNegated[i]){
+	     rowLb[i] = -origRowUb[index1];
+	     rowUb[i] = -origRowLb[index1];
+	 }
+	 else{
 	     rowLb[i] = origRowLb[index1];
 	     rowUb[i] = origRowUb[index1];
 	 }
      }
-     else{
-	 for(i = 0; i < lRows; i++){
-	     index1 = lRowIndices[i];
-	     if(numScenarios == 1){
-		 index2 = index1;
-	     }
-	     else{
-		 index2 = origURows + scenarioIndex * lRows + i;
-	     }
-	     if(origRowSense[index1] == 'G'){
-		 rowLb[i] = -origRowUb[index2];
-		 rowUb[i] = -origRowLb[index2];
-	     }
-	     else{
-		 rowLb[i] = origRowLb[index2];
-		 rowUb[i] = origRowUb[index2];
-	     }
-	 }
-     }*/
-     
+
   }
   
 #if (SYMPHONY_VERSION_MAJOR == 5 && SYMPHONY_VERSION_MINOR >= 7) \
@@ -2414,18 +2411,12 @@ MibSBilevel::setUpModel(OsiSolverInterface * oSolver, bool newOsi,
       CoinFillN(upComp, lRows, 0.0);
 
       for(i = 0; i < lRows; i++){
-	  mult = 1;
+	  mult = rowNegated[i] ? -1 : 1;
 	  if(numScenarios == 1){
 	      index1 = lRowIndices[i];
-	      if((signsChanged) && (origRowSense[index1] == 'G')){
-		  mult = -1;
-	      }
 	  }
 	  else{
 	      index1 = origURows + scenarioIndex * lRows + i;
-	      if((signsChanged) && (origRowSense[origURows + i] == 'G')){
-		  mult = -1;
-	      }
 	  }
 	  
 	  for(j = 0; j < uCols; j++){
