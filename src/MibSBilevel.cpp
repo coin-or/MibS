@@ -495,6 +495,10 @@ MibSBilevel::checkBilevelFeasibility(bool isRoot)
 		        sym_set_int_param(env, "sensitivity_analysis", TRUE);
 		        sym_set_int_param(env, "sensitivity_bounds", TRUE);
 		        sym_set_int_param(env, "set_obj_upper_lim", FALSE);
+		        // Without preprocessing, as on stable/1.2: with it,
+		        // doDualFixing stops in SYMPHONY ("Unknown feasiblility
+		        // status") on some interdiction problems
+		        sym_set_int_param(env, "prep_level", -1);
 		    }
             sym_set_int_param(env, "use_hot_starts", FALSE);
 	        sym_set_dbl_param(env, "time_limit", remainingTime);
