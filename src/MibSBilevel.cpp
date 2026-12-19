@@ -2345,9 +2345,13 @@ MibSBilevel::setUpModel(OsiSolverInterface * oSolver, bool newOsi,
      double *newUbVal = new double[uCols];
      double *newLbVal = new double[uCols];
      double newLb;
+     /* The bounds are on columns of the lower-level problem, so the
+	index is the position i of the column in that problem, not the
+	index uColIndices[i] of the interdiction variable in the full
+	problem. Upper-level variable i interdicts lower-level variable i. */
      for (i = 0; i < uCols; i++){
-	newUbInd[i] = uColIndices[i];
-	newLbInd[i] = uColIndices[i];
+	newUbInd[i] = i;
+	newLbInd[i] = i;
 	newLbVal[i] = 0;
 	if (lpSol[uColIndices[i]] > 1 - etol){
 	   newUbVal[i] = 0;
