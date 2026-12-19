@@ -376,7 +376,10 @@ MibSBilevel::checkBilevelFeasibility(bool isRoot)
 	    sym_set_int_param(env, "tighten_root_bounds", FALSE);
 	    sym_set_int_param(env, "max_sp_size", 100);
 	    sym_set_int_param(env, "do_reduced_cost_fixing", FALSE);
-	    if (whichCutsLL == 0){
+	    // SYMPHONY cannot warm start after a change of the right-hand
+	    // side when cuts were generated, and the right-hand side of the
+	    // lower-level problem changes with every upper-level solution
+	    if (whichCutsLL == 0 || warmStartLL){
 		sym_set_int_param(env, "generate_cgl_cuts", FALSE);
 	    }else{
 		sym_set_int_param(env, "generate_cgl_gomory_cuts", GENERATE_DEFAULT);
@@ -420,6 +423,16 @@ MibSBilevel::checkBilevelFeasibility(bool isRoot)
                double objVal2 = lSolver->getObjValue() * model_->getLowerObjSense();
                assert (objVal1 == objVal2);
             }
+#elif defined(COIN_HAS_SYMPHONY)
+	    /* OsiSymSolverInterface::resolve() ignores the return code of
+	       sym_warm_solve(). When SYMPHONY cannot use the warm start, it
+	       returns without solving and still reports the status of the
+	       previous solve, so solve from scratch instead. */
+	    if (sym_warm_solve(dynamic_cast<OsiSymSolverInterface *>
+			       (lSolver)->getSymphonyEnvironment()) ==
+		FUNCTION_TERMINATED_ABNORMALLY){
+		lSolver->branchAndBound();
+	    }
 #else
 	    lSolver->resolve();
 #endif       
