@@ -480,10 +480,22 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
 	cnt = 0;
 
 	//get Optimal tableau
-	double ** extRay = new double*[numNonBasic];
-	for(i = 0; i < numNonBasic; ++i){
-	    extRay[i] = new double[numStruct];
+
+	// The basic structural variables, and their positions in the basis
+	int numSupport(0);
+	int * supportPos = new int[numBasicOrig];
+	int * support = new int[numBasicOrig];
+	for(j = 0; j < numBasicOrig; j++){
+	    if(basicIndex[j] < numStruct){
+		supportPos[numSupport] = j;
+		support[numSupport] = basicIndex[j];
+		numSupport++;
+	    }
 	}
+
+	MibSRays extRay(numStruct, numNonBasic, numSupport, support);
+	double * rayValues = NULL;
+	int k(0);
 
 	double * coef = new double[numRows];
 
@@ -492,22 +504,18 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
 	for(i = 0; i < numCols; i++){
 	    if(isBasic[i] < 1){
 		mult = 1;
-		for(j = 0; j < numStruct; j++){
-		    extRay[cnt][j] = 0;
-		}
 		solver->getBInvACol(i,coef);
 		if((i >= numStruct) && (i-numStruct < numArtf)){
 		    if(rowsense[i-numStruct] == 'G'){
 			mult = -1;
 		    }
 		}
-		for(j = 0; j < numBasicOrig; j++){
-		    if(basicIndex[j] < numStruct){
-			extRay[cnt][basicIndex[j]] = -1 * mult * coef[j];
-		    }
+		rayValues = extRay.getSupportValues(cnt);
+		for(k = 0; k < numSupport; k++){
+		    rayValues[k] = -1 * mult * coef[supportPos[k]];
 		}
 		if(i < numStruct){
-		    extRay[cnt][i] = 1;
+		    extRay.setOwn(cnt, i, 1);
 		}
 		cnt++;
 	    }
@@ -516,57 +524,46 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
 	for(i = 0; i < numStruct; i++){
 	    if(cstat[i] == VAR_AT_LB){
 		if(fabs(colLb[i] - colUb[i]) < etol){
-		    for(j = 0; j < numStruct; j++){
-			extRay[cnt][j] = 0;
-		    }
 		    solver->getBInvACol(i,coef);
+		    rayValues = extRay.getSupportValues(cnt);
 		    if(colLb[i] > etol){
-			for(j = 0; j < numBasicOrig; j++){
-			    if(basicIndex[j] < numStruct){
-				extRay[cnt][basicIndex[j]] = -1 * coef[j];
-			    }
+			for(k = 0; k < numSupport; k++){
+			    rayValues[k] = -1 * coef[supportPos[k]];
 			}
-			extRay[cnt][i] = 1;
+			extRay.setOwn(cnt, i, 1);
 			cnt++;
 		    }
 		    else{
-			for(j = 0; j < numBasicOrig; j++){
-			    if(basicIndex[j] < numStruct){
-				extRay[cnt][basicIndex[j]] = coef[j];
-			    }
+			for(k = 0; k < numSupport; k++){
+			    rayValues[k] = coef[supportPos[k]];
 			}
-			extRay[cnt][i] = -1;
+			extRay.setOwn(cnt, i, -1);
 			cnt++;
 		    }
 		}
 		else if(colLb[i] > etol){
-		    for(j = 0; j < numStruct; j++){
-			extRay[cnt][j] = 0;
-		    }
 		    solver->getBInvACol(i,coef);
-		    for(j = 0; j < numBasicOrig; j++){
-			if(basicIndex[j] < numStruct){
-			    extRay[cnt][basicIndex[j]] = -1 * coef[j];
-			}
+		    rayValues = extRay.getSupportValues(cnt);
+		    for(k = 0; k < numSupport; k++){
+			rayValues[k] = -1 * coef[supportPos[k]];
 		    }
-		    extRay[cnt][i] = 1;
+		    extRay.setOwn(cnt, i, 1);
 		    cnt++;
 		}
 	    }
 	    else if(cstat[i] == VAR_AT_UB){
-		for(j = 0; j < numStruct; j++){
-		    extRay[cnt][j] = 0;
-		}
 		solver->getBInvACol(i,coef);
-		for(j = 0; j < numBasicOrig; j++){
-		    if(basicIndex[j] < numStruct){
-			extRay[cnt][basicIndex[j]] = coef[j];
-		    }
+		rayValues = extRay.getSupportValues(cnt);
+		for(k = 0; k < numSupport; k++){
+		    rayValues[k] = coef[supportPos[k]];
 		}
-		extRay[cnt][i] = -1;
+		extRay.setOwn(cnt, i, -1);
 		cnt++;
 	    }
 	}
+
+	delete [] supportPos;
+	delete [] support;
 	
 	std::vector<double> alpha(numNonBasic);
 
@@ -808,10 +805,6 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
 	delete[] basicIndex;
 	delete[] isBasic;
 	delete[] coef;
-	for(i = 0; i < numNonBasic; ++i){
-	    delete[] extRay[i];
-	}
-	delete[] extRay;
 	
 	return numCuts;
 }
@@ -1109,7 +1102,7 @@ MibSCutGenerator::findLowerLevelSolImprovingSolutionIC(double *uselessIneqs,
     
 //#############################################################################
 bool
-MibSCutGenerator::getAlphaIC(double** extRay, double* uselessIneqs,
+MibSCutGenerator::getAlphaIC(const MibSRays &extRay, double* uselessIneqs,
 			     double* lowerSolution, int numStruct, int numNonBasic,
 			     const double* lpSol, std::vector<double> &alphaVec)
 {
@@ -1185,7 +1178,7 @@ MibSCutGenerator::getAlphaIC(double** extRay, double* uselessIneqs,
     }
 
     for (i = 0; i < numNonBasic; i++){
-	memcpy(ray, extRay[i], sizeof(double) * numCols);
+	extRay.toDense(i, ray);
 	alpha = solveModelIC(uselessIneqs, ray, rhs, numNonBasic);
 	alphaVec[i] = alpha;
 	if(alpha > -1 * etol){
@@ -1557,7 +1550,7 @@ MibSCutGenerator::findLowerLevelSolImprovingDirectionIC(double *uselessIneqs, do
 
 //#############################################################################
 bool
-MibSCutGenerator::getAlphaImprovingDirectionIC(double** extRay, double *uselessIneqs,
+MibSCutGenerator::getAlphaImprovingDirectionIC(const MibSRays &extRay, double *uselessIneqs,
 				       double* lowerSolution, int numStruct,
 				       int numNonBasic, double* lpSol,
 				       std::vector<double> &alphaVec)
@@ -1635,7 +1628,7 @@ MibSCutGenerator::getAlphaImprovingDirectionIC(double** extRay, double *uselessI
     }
 	
     for(i = 0; i < numNonBasic; i++){
-	memcpy(ray, extRay[i], sizeof(double) * numCols);
+	extRay.toDense(i, ray);
 	matrixA2G2->times(ray, lCoeffsTimesRay);
 	CoinDisjointCopyN(lCoeffsTimesRay, lRows, coeff);
 	for(j = 0; j < lCols; j++){
@@ -2262,21 +2255,37 @@ MibSCutGenerator::storeBestSolHypercubeICParallel(const double* lpSol,
 
 //#############################################################################
 void
-MibSCutGenerator::getAlphaHypercubeIC(double** extRay, int numStruct, int numNonBasic,
+MibSCutGenerator::getAlphaHypercubeIC(const MibSRays &extRay, int numStruct, int numNonBasic,
 				      std::vector<double> &alphaVec)
 {
     int * varType = localModel_->getVarType();
     double etol(localModel_->etol_);
 
-    int i(0), j(0);
+    int i(0), j(0), k(0);
     int mult(0);
     double coeff(0.0), tmp(0.0);
+    int numSupport(extRay.getNumSupport());
+    const int *support = extRay.getSupport();
+    const double *rayValues = NULL;
 
+    // Only the basic structural variables and the variable a ray belongs to
+    // have nonzero entries in the ray
     for(i = 0; i < numNonBasic; i++){
 	alphaVec[i] = -1;
-	for(j = 0; j < numStruct; j++){
+	rayValues = extRay.getSupportValues(i);
+	for(k = 0; k <= numSupport; k++){
+	    if(k < numSupport){
+		j = support[k];
+		coeff = rayValues[k];
+	    }
+	    else{
+		j = extRay.getOwnIndex(i);
+		if(j < 0){
+		    break;
+		}
+		coeff = extRay.getOwnValue(i);
+	    }
 	    if(varType[j] == MibSVarLinking){
-		coeff = extRay[i][j];
 	        if(coeff > etol){
 		    mult = 1;
 		}
@@ -2485,7 +2494,7 @@ MibSCutGenerator::storeBestSolTenderIC(const double* lpSol, double optLowerObj)
 
 //#############################################################################
 void
-MibSCutGenerator::getAlphaTenderIC(double** extRay, int numNonBasic,
+MibSCutGenerator::getAlphaTenderIC(const MibSRays &extRay, int numNonBasic,
 				   std::vector<double> &alphaVec)
 {
     OsiSolverInterface * hSolver = localModel_->solver();
@@ -2520,8 +2529,11 @@ MibSCutGenerator::getAlphaTenderIC(double** extRay, int numNonBasic,
 	}
     }
 
+    double * ray = new double[numCols];
+
     for(i = 0; i < numNonBasic; i++){
 	alphaVec[i] = -1;
+	extRay.toDense(i, ray);
 	for(j = 0; j < lRows; j++){
 	    if(withULVar[j] == 1){
 		indexRow = lRowIndices[j];
@@ -2529,7 +2541,7 @@ MibSCutGenerator::getAlphaTenderIC(double** extRay, int numNonBasic,
 		for(k = 0; k < numCols; k++){
 		    if(varType[k] == MibSVarLinking){
 			tmp =  matrix->getCoefficient(indexRow, k);
-			coeff += tmp * extRay[i][k];
+			coeff += tmp * ray[k];
 		    }
 		}
 		if(coeff > etol){
@@ -2551,6 +2563,7 @@ MibSCutGenerator::getAlphaTenderIC(double** extRay, int numNonBasic,
 	}
     }
 
+    delete [] ray;
     delete [] withULVar;
 }
 
