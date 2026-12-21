@@ -2359,6 +2359,7 @@ MibSModel::userFeasibleSolution(const double * solution, bool &userFeasible)
   int i(0), index(0);
   double upperObj(0.0);
   bool isHeurSolution(true);
+  bool acceptedByOracle(false);
   int * upperColInd = getUpperColInd();
   int * lowerColInd = getLowerColInd();
   double * lpSolution = new double[getNumCols()];
@@ -2396,6 +2397,7 @@ MibSModel::userFeasibleSolution(const double * solution, bool &userFeasible)
           !improvingDirectionFound && 
           bS_->isIntegral_){
          std::cout << "++++ Bilevel Feasible Solution!\n";
+         acceptedByOracle = true;
          bS_->shouldPrune_ = true;
          bS_->isLowerSolved_ = true;
          bS_->isProvenOptimal_ = true;
@@ -2438,7 +2440,11 @@ MibSModel::userFeasibleSolution(const double * solution, bool &userFeasible)
 				this);
   }
   else if(solType == MibSHeurSol){
-      if(!bS_->isUBSolved_ && false){
+      // A point accepted by the improving direction oracle is the
+      // solution of the relaxation, which satisfies the upper-level
+      // constraints. Any other heuristic solution combines the upper-level
+      // part with a lower-level solution found separately, which may not.
+      if(!bS_->isUBSolved_ && !acceptedByOracle){
 	  isHeurSolution = checkUpperFeasibility(lpSolution);
       }
       if(isHeurSolution == true){
