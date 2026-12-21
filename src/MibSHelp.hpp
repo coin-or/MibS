@@ -36,19 +36,24 @@ struct IMPROVING_DIRECTION {
     std::vector<double> vals;
     std::vector<int> uselessIneqsIdx;
     std::vector<double> uselessIneqsVals;
-    double quality;
-    double numIneqs;
-    double objVal;
+    double quality = 0.0;
+    double numIneqs = 0.0;
+    double objVal = 0.0;
     
+    // Sparser directions first, then those with fewer and then less
+    // useful inequalities. This must be a strict weak ordering for
+    // std::sort (in particular, a < a must be false), so directions that
+    // tie on all of these are ordered by their entries.
     bool operator<(const IMPROVING_DIRECTION& other) const {
         if (idx.size() != other.idx.size())
             return idx.size() < other.idx.size();
-        if ((idx == other.idx) && (vals == other.vals))
-            return true;
         if (numIneqs != other.numIneqs)
             return numIneqs < other.numIneqs;
-        else
+        if (quality != other.quality)
             return quality < other.quality;
+        if (idx != other.idx)
+            return idx < other.idx;
+        return vals < other.vals;
     }
 
     bool operator==(const IMPROVING_DIRECTION& other) const {
