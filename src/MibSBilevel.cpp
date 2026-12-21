@@ -495,6 +495,10 @@ MibSBilevel::checkBilevelFeasibility(bool isRoot)
 		        sym_set_int_param(env, "sensitivity_analysis", TRUE);
 		        sym_set_int_param(env, "sensitivity_bounds", TRUE);
 		        sym_set_int_param(env, "set_obj_upper_lim", FALSE);
+		        // Without preprocessing, as on stable/1.2: with it,
+		        // doDualFixing stops in SYMPHONY ("Unknown feasiblility
+		        // status") on some interdiction problems
+		        sym_set_int_param(env, "prep_level", -1);
 		    }
             sym_set_int_param(env, "use_hot_starts", FALSE);
 	        sym_set_dbl_param(env, "time_limit", remainingTime);
@@ -505,7 +509,12 @@ MibSBilevel::checkBilevelFeasibility(bool isRoot)
 	        sym_set_int_param(env, "tighten_root_bounds", FALSE);
 	        sym_set_int_param(env, "max_sp_size", 100);
 	        sym_set_int_param(env, "do_reduced_cost_fixing", FALSE);
-		if (whichCutsLL == 0){
+		// SYMPHONY cannot warm start after a change of the right-hand
+		// side when cuts were generated, and the right-hand side of the
+		// lower-level problem changes with every upper-level solution.
+		// Before coin-or/SYMPHONY#359, resolve() then returned without
+		// solving and still reported the status of the previous solve.
+		if (whichCutsLL == 0 || warmStartLL){
 		    sym_set_int_param(env, "generate_cgl_cuts", FALSE);
 		}else{
 		    sym_set_int_param(env, "generate_cgl_gomory_cuts", GENERATE_DEFAULT);
@@ -2063,7 +2072,6 @@ MibSBilevel::setUpModel(OsiSolverInterface * oSolver, bool newOsi,
 
   OsiSolverInterface * nSolver;
 
-  bool signsChanged(false);
   double etol(model_->etol_);
   int i(0), j(0), index1(0), index2(0);
   double mult(0.0);
@@ -2100,6 +2108,8 @@ MibSBilevel::setUpModel(OsiSolverInterface * oSolver, bool newOsi,
   const char *origRowSense = model_->getOrigRowSense();
   double * rowUb = new double[lRows];
   double * rowLb = new double[lRows];
+  // rowNegated[i]: the solver stores lower-level row i negated (see below)
+  std::vector<bool> rowNegated(lRows, false);
   //CoinZeroN(rowUb, lRows);
   //CoinZeroN(rowLb, lRows);
   //CoinZeroN(colUb, lCols);
@@ -2252,50 +2262,46 @@ MibSBilevel::setUpModel(OsiSolverInterface * oSolver, bool newOsi,
 
   }else{
      nSolver = lSolver_;
-     
-     /*signsChanged = false;
+
+     /* SYMPHONY's presolve turns each >= row into a <= row by negating it.
+	Versions of SYMPHONY before December 2026 leave these rows negated
+	after a solve, and later changes to the row bounds apply to the
+	negated rows. Newer versions turn them back. Ask SYMPHONY how each
+	row is stored now rather than assume either. In the stochastic case,
+	the rows of every scenario have the senses of the first scenario. */
+#ifdef MIBS_HAS_SYMPHONY
      if(feasCheckSolver == "SYMPHONY"){
-	 for(i = 0; i < lRows; i++){
-	     index1 = lRowIndices[i];
-	     if(origRowSense[index1] == 'G'){
-		     signsChanged = true;
-		     break;
+	 sym_environment *env = dynamic_cast<OsiSymSolverInterface *>
+	     (nSolver)->getSymphonyEnvironment();
+	 char *storedSense = new char[lRows];
+	 if(sym_get_row_sense(env, storedSense) ==
+	    FUNCTION_TERMINATED_NORMALLY){
+	     for(i = 0; i < lRows; i++){
+		 rowNegated[i] = ((origRowSense[lRowIndices[i]] == 'G') &&
+				  (storedSense[i] == 'L'));
 	     }
 	 }
+	 delete [] storedSense;
      }
+#endif
 
-     if(!signsChanged){
-	 for(i = 0; i < lRows; i++){
-	     if(numScenarios == 1){
-		 index1 = lRowIndices[i];
-	     }
-	     else{
-		 index1 = origURows + scenarioIndex * lRows + i;
-	     }
+     for(i = 0; i < lRows; i++){
+	 if(numScenarios == 1){
+	     index1 = lRowIndices[i];
+	 }
+	 else{
+	     index1 = origURows + scenarioIndex * lRows + i;
+	 }
+	 if(rowNegated[i]){
+	     rowLb[i] = -origRowUb[index1];
+	     rowUb[i] = -origRowLb[index1];
+	 }
+	 else{
 	     rowLb[i] = origRowLb[index1];
 	     rowUb[i] = origRowUb[index1];
 	 }
      }
-     else{
-	 for(i = 0; i < lRows; i++){
-	     index1 = lRowIndices[i];
-	     if(numScenarios == 1){
-		 index2 = index1;
-	     }
-	     else{
-		 index2 = origURows + scenarioIndex * lRows + i;
-	     }
-	     if(origRowSense[index1] == 'G'){
-		 rowLb[i] = -origRowUb[index2];
-		 rowUb[i] = -origRowLb[index2];
-	     }
-	     else{
-		 rowLb[i] = origRowLb[index2];
-		 rowUb[i] = origRowUb[index2];
-	     }
-	 }
-     }*/
-     
+
   }
   
 #if (SYMPHONY_VERSION_MAJOR == 5 && SYMPHONY_VERSION_MINOR >= 7) \
@@ -2335,9 +2341,13 @@ MibSBilevel::setUpModel(OsiSolverInterface * oSolver, bool newOsi,
      double *newUbVal = new double[uCols];
      double *newLbVal = new double[uCols];
      double newLb;
+     /* The bounds are on columns of the lower-level problem, so the
+	index is the position i of the column in that problem, not the
+	index uColIndices[i] of the interdiction variable in the full
+	problem. Upper-level variable i interdicts lower-level variable i. */
      for (i = 0; i < uCols; i++){
-	newUbInd[i] = uColIndices[i];
-	newLbInd[i] = uColIndices[i];
+	newUbInd[i] = i;
+	newLbInd[i] = i;
 	newLbVal[i] = 0;
 	if (lpSol[uColIndices[i]] > 1 - etol){
 	   newUbVal[i] = 0;
@@ -2414,18 +2424,12 @@ MibSBilevel::setUpModel(OsiSolverInterface * oSolver, bool newOsi,
       CoinFillN(upComp, lRows, 0.0);
 
       for(i = 0; i < lRows; i++){
-	  mult = 1;
+	  mult = rowNegated[i] ? -1 : 1;
 	  if(numScenarios == 1){
 	      index1 = lRowIndices[i];
-	      if((signsChanged) && (origRowSense[index1] == 'G')){
-		  mult = -1;
-	      }
 	  }
 	  else{
 	      index1 = origURows + scenarioIndex * lRows + i;
-	      if((signsChanged) && (origRowSense[origURows + i] == 'G')){
-		  mult = -1;
-	      }
 	  }
 	  
 	  for(j = 0; j < uCols; j++){
