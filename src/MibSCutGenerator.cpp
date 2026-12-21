@@ -1662,7 +1662,7 @@ MibSCutGenerator::findLowerLevelSolImprovingDirectionIC(double *uselessIneqs, do
           double zerotol(1e-7);
           IMPROVING_DIRECTION w;
           for (i = 0; i < lCols; i++){
-            if (lowerLevelSol[i] != zerotol){
+            if (fabs(lowerLevelSol[i]) > zerotol){
               w.idx.push_back(i);
               w.vals.push_back(lowerLevelSol[i]);
             }
@@ -1672,8 +1672,10 @@ MibSCutGenerator::findLowerLevelSolImprovingDirectionIC(double *uselessIneqs, do
             if (uselessIneqs[i] > zerotol){
               w.uselessIneqsIdx.push_back(i);
               w.uselessIneqsVals.push_back(uselessIneqs[i]);
+              w.quality += uselessIneqs[i];
             }
           }
+          w.numIneqs = w.uselessIneqsVals.size();
 
           localModel_->seenImprovingDirections.push_back(w);
 
@@ -7092,6 +7094,7 @@ void MibSCutGenerator::generateNeighbors(int k, double *wLb, double *wUb, double
                 
                 // Add in the list of feasible and improving directions
                 if (feasImprDirs_.size() < maxFeasIDs) {
+                  quality = 0;
                   for (i = 0; i < imprDir.uselessIneqsVals.size(); i++){
                     quality += imprDir.uselessIneqsVals[i];
                   }
@@ -7426,7 +7429,6 @@ bool MibSCutGenerator::findImprovingDirectionLocalSearch(
     std::sort(feasImprDirs_.begin(), feasImprDirs_.end());
 
     ID = feasImprDirs_[0];
-    feasImprDirs_.clear();
     // printDirection(ID);
     for (i = 0; i < ID.vals.size(); i++){
       idx = ID.idx[i];
@@ -7471,6 +7473,7 @@ bool MibSCutGenerator::findImprovingDirectionLocalSearch(
         }
       }
     }
+    feasImprDirs_.clear();
   } 
 
   delete[] AGxy;
