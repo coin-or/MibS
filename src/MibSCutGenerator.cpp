@@ -7142,10 +7142,14 @@ void MibSCutGenerator::generateNeighbors(int k, double *wLb, double *wUb, double
     frame.j += 1;
     frame.step = 'D';
     if (frame.j > 1){
+      // frame refers to the top of the stack, which pop() destroys
+      const int frameK = frame.k;
+      const int nextColIdx = frame.currColIdx + 1;
+      const bool shouldGoZero = frame.shouldGoZero;
       queue.pop(); // No more directions to try, remove from stack
-      if (frame.shouldGoZero && (frame.currColIdx + 1 < lCols)){
+      if (shouldGoZero && (nextColIdx < lCols)){
         // Recurse with w[var] = 0
-        queue.emplace(frame.k, frame.currColIdx + 1, true, true, true);
+        queue.emplace(frameK, nextColIdx, true, true, true);
       }
     }
   }
