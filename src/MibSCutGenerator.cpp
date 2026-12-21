@@ -1684,7 +1684,11 @@ MibSCutGenerator::findLowerLevelSolImprovingDirectionIC(double *uselessIneqs, do
       // feb223
       // when using ImprovingDirectionOracle infeasibility here
       // means that the current solution is bilevel feasible (if integral)
-      localModel_->isImprovingDirectionProblemSolved = true;
+      // This holds only without the row ||w||_1 <= k: with it,
+      // infeasibility shows only that no improving direction is that short
+      if (k <= localModel_->etol_){
+        localModel_->isImprovingDirectionProblemSolved = true;
+      }
     }
     else{
       //this case should not happen when we use intersection cut for removing
