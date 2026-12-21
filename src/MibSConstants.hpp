@@ -46,6 +46,17 @@ enum MibSSolType{
 
 //#############################################################################
 
+enum MibSMILPCutStrategy{
+   MibSMILPCutStrategyNotSet = -2,
+   MibSMILPCutStrategyDefault,         //blisCutStrategyNotSet 
+   MibSMILPCutStrategyNone,             //blisCutStrategyNone
+   MibSMILPCutStrategyRoot,            //blisCutStrategyRoot
+   MibSMILPCutStrategyAuto,            //blisCutStrategyAuto 
+   MibSMILPCutStrategyPeriodic         //blisCutStrategyPeriodic
+};
+
+//#############################################################################
+
 enum MibSBranchingStrategy{
     MibSBranchingStrategyNotSet = -1,
     MibSBranchingStrategyFractional,
@@ -103,6 +114,30 @@ enum MibSImprovingDirectionType{
     MibSImprovingDirectionTypeNotSet = -1,
     MibSImprovingDirectionTypeOptSol,
     MibSImprovingDirectionTypeLocalSearch
+};
+
+//#############################################################################
+
+enum MibSIDICGenStrategy{
+    MibSIDICGenStrategyNotSet = -1,
+    MibSIDICGenStrategyAlways,
+    MibSIDICGenStrategyAlwaysRoot,
+    MibSIDICGenStrategyXYInt,
+    MibSIDICGenStrategyLInt,
+    MibSIDICGenStrategyYInt,
+    MibSIDICGenStrategyYLInt
+};
+
+//#############################################################################
+
+enum MibSISICGenStrategy{
+    MibSISICGenStrategyNotSet = -1,
+    MibSISICGenStrategyAlways,
+    MibSISICGenStrategyAlwaysRoot,
+    MibSISICGenStrategyXYInt,
+    MibSISICGenStrategyLInt,
+    MibSISICGenStrategyYInt,
+    MibSISICGenStrategyYLInt,
 };
 
 //#############################################################################

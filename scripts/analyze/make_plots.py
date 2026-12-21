@@ -11,9 +11,6 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from performance_plots import *
-from parameters import Parameters
-
-from replication.make_plots_id_paper import make_plots_improving_directions
 
 keywords = {
     "solved": "No solution found",
@@ -49,16 +46,6 @@ keywords = {
     "num_hypercube" : "Number of Hypercube",
     "num_gen_no_good" : "Number of Generalized",
     "num_ben_binary" : "Number of Benders Binary",
-    
-    # ========================================================
-    #  BatRalImproving25: Improving Directions paper keywords
-    # ========================================================
-    "IDBC_num_int_idic" : "Improving direction integer calls",
-    "IDBC_num_frac_idic": "Improving direction fractional calls",
-    "IDBC_ls_cpu": "Local Search CPU time spent",
-    "IDBC_milp_cpu": "MILP CPU time spent",
-    # ========================================================
-
 }
 
 versions = {
@@ -68,68 +55,26 @@ versions = {
     #'1.2.0-opt':'1.2.0',
     #'1.2.1-opt':'1.2.1',
     #'1.2.1-cplex-opt':'1.2.1-cplex',
-    # '1.2.2-opt':'1.2.2',
+    '1.2.2-opt':'1.2.2',
     #'1.2.2-cplex-opt':'1.2.2-cplex',
     #'1.2.2-opt-cg-fail':'1.2.2',
-    #'old':'old',
-    #### ID paper
-    'idbc':'idBC',
+    #'old':'old'
 }
-
-# Read CLI parameters
-params = Parameters()
-params.parse()
-
-if params['makePlotsImprovingDirectionsPaper']:
-    make_plots_improving_directions(params, keywords)
-    sys.exit(0)
-
-if params['dataSets'] is None:
-    raise ValueError("Missing required argument: --dataSets is required.")
     
-
 # Output parent path
-outputDir = [params['outputDir']]   # feb: This is CLI parameter now
-                                    # why is this a list??
+outputDir = ["/home/ted/Projects/MibS/output"]
+#outputDir = ["/home/ted/Projects/MibS/output-Mac"]
 
 scenarios = {
-
-    #### BatRalImproving25 (ID paper)
-    'idBC-LS-k_2-dBnd_Inf_fracB'   : "idB&C-LS-k_2 (frac)",
-    'idBC-LS-k_3-dBnd_Inf_fracB'   : "idB&C-LS-k_3 (frac)",
-    # 'idBC-LS-k_2-dBnd_0_10_fracB'  : 'idB&C-LS-k_2-dBnd_0_10 (frac)',
-    'idBC-LS-k_2-dBnd_10_Inf_fracB': 'idB&C-LS-k_2-dBnd_10_Inf (frac)',
-    'idBC-LS-k_3-dBnd_0_10_fracB'  : 'idB&C-LS-k_3-dBnd_0_10 (frac)',
-    'idBC-LS-k_3-dBnd_10_Inf_fracB': 'idB&C-LS-k_3-dBnd_10_Inf (frac)',
-    # 'idBC-LS-k_3-dBnd_0_8_fracB'   : 'idB&C-LS-k_3-dBnd_0_8 (frac)',
-    'idBC-LS-k_3-dBnd_8_Inf_fracB' : 'idB&C-LS-k_3-dBnd_8_Inf (frac)',
-    # 'idBC-LS-k_3-dBnd_0_12_fracB'  : 'idB&C-LS-k_3-dBnd_0_12 (frac)',
-    'idBC-LS-k_3-dBnd_12_Inf_fracB': 'idB&C-LS-k_3-dBnd_12_Inf (frac)',
-    # 'idBC-LS-k_4-dBnd_Inf_fracB'   : 'idB&C-LS-k_4 (frac)',
-    # 'idBC-LS-k_4-dBnd_0_10_fracB'  : 'idB&C-LS-k_4-dBnd_0_10 (frac)',
-    'idBC-LS-k_4-dBnd_10_Inf_fracB': 'idB&C-LS-k_4-dBnd_10_Inf (frac)',
-    # 'idBC-LS-k_5-dBnd_Inf_fracB'   : 'idB&C-LS-k_5 (frac)',
-    # 'idBC-LS-k_5-dBnd_0_10_fracB'  : 'idB&C-LS-k_5-dBnd_0_10 (frac)',
-    'idBC-LS-k_5-dBnd_10_Inf_fracB': 'idB&C-LS-k_5-dBnd_10_Inf (frac)',
-    "idBC-MILP_fracB"              : "idB&C-MILP (frac)",
-    'idBC-k_2-MILP_fracB'          : 'idB&C-MILP-k_2 (frac)',
-    # 'idBC-k_3-MILP_fracB'          : 'idB&C-MILP-k_3 (frac)',
-    'idBC-k_4-MILP_fracB'          : 'idB&C-MILP-k_4 (frac)',
-    # 'idBC-k_5-MILP_fracB'          : 'idB&C-MILP-k_5 (frac)',
-    "MibS_onlyIDIC_fracB"          : "MibS only IDICs (frac)",
-    "MibS_1_2_defaultB"            : "MibS (default)",
-    "MibS_1_2_IDIC_defaultB"       : "MibS IDIC-MILP (default)",
-    # "MibS_1_2-LS-k_3_defaultB"     : "MibS IDIC-LS-k_3 (default)",
-    "MibS_1_2-LS-k_2_defaultB"     : "MibS IDIC-LS-k_2 (default)"
     
     #### Interdiction
-    # 'default' : 'Default',
-    # 'noCut' : "No Cuts (link)",
-    # 'AlwaysIDIC-link': 'Always IDIC (link)',    
-    # 'LIntISICType1-link': 'LInt Type 1 (link)', 
-    # 'AlwaysISICType2-link': 'Always Type 2 (link)',
-    # 'bendersInterdiction-frac': 'Benders Interdict (frac)',
-    # 'bendersInterdiction-link': 'Benders Interdict (link)',
+#     'default' : 'Default',
+#     'noCut' : "No Cuts (link)",
+#     'AlwaysIDIC-link': 'Always IDIC (link)',    
+#     'LIntISICType1-link': 'LInt Type 1 (link)', 
+#     'AlwaysISICType2-link': 'Always Type 2 (link)',
+#     'bendersInterdiction-frac': 'Benders Interdict (frac)',
+#     'bendersInterdiction-link': 'Benders Interdict (link)',
     
     #### Pure Integer
 #     'default' : 'Default',
@@ -141,15 +86,15 @@ scenarios = {
 #     'intNoGood-frac': 'Integer No Good (frac)',
     
     #### Binary First-Level
-    # 'default' : 'Default',
-    # 'noCut+MIP' : "No Cuts (link)", 
-    # 'AlwaysIDIC-frac': 'Always IDIC (frac)',
-    # 'YLIntISICType1-frac': 'YLInt Type 1 (frac)', 
-    # 'XYIntISICType2-frac': 'XYInt Type 2 (frac)',
-    # 'hyper-frac': 'Hypercube IC (frac)',    
-    # 'intNoGood-frac': 'Integer No Good (frac)',
-    # 'bendersBinary-frac': 'Benders Binary (frac)', 
-    # 'genNoGood-frac': 'Generalized No Good (frac)', 
+    'default' : 'Default',
+    'noCut+MIP' : "No Cuts (link)", 
+    'AlwaysIDIC-frac': 'Always IDIC (frac)',
+    'YLIntISICType1-frac': 'YLInt Type 1 (frac)', 
+    'XYIntISICType2-frac': 'XYInt Type 2 (frac)',
+    'hyper-frac': 'Hypercube IC (frac)',    
+    'intNoGood-frac': 'Integer No Good (frac)',
+    'bendersBinary-frac': 'Benders Binary (frac)', 
+    'genNoGood-frac': 'Generalized No Good (frac)', 
     
     ###### filmosi
     
@@ -468,9 +413,6 @@ displayCols = {
     'link_int_idic_fail_rate': 'Link Int IDIC Fail Rate',
     'lower_int_idic_fail_rate': 'Lower Int IDIC Fail Rate',
     'frac_idic_fail_rate': 'Fractional IDIC Fail Rate',
-    #### BatRalImproving25 (ID paper)
-    'idic_ifd_time': "Finding IFDs CPU Time",
-    'idic_ifd_avg_time': "Finding IFDs Average CPU Time",
 
     ######## ISIC ###################
 
@@ -496,62 +438,51 @@ if '1.0.0-opt' not in versions and 'filmosi' not in versions:
 columns = ['instance','version','scenario','dataset']
 columns.extend(displayCols.keys())
 
-
-# dataSets = [
+dataSets = [
     #'MIBLP-XU',
-    # 'IBLP-FIS',
+    'IBLP-FIS',
 #    'INTERD-DEN',
 #      'IBLP-DEN',
 #      'IBLP-DEN2',
-    # 'IBLP-ZHANG',
+    'IBLP-ZHANG',
 #       'IBLP-ZHANG2',
     #'BENCHMARK'
     #'all'
-# ]
-# feb: This is CLI parameter now
-dataSets = params['dataSets']
+]
 
-# aggregate = True
-# aggregate = False
-# feb: This is CLI parameter now
-aggregate = params['aggregateDatasets']
-
-aggrDataSName = ''
+aggregate = True
+#aggregate = False
+name = ''
 
 if aggregate:
     for i in dataSets:
-        if i in ['MIBLP-XU', 'miblpXu']:
-            aggrDataSName += 'X-'
-        elif i in ["IBLP-FIS", 'iblpFis']:
-            aggrDataSName += 'F-'
-        elif i in ['INTERD-DEN', 'interdDen']:
-            aggrDataSName += 'INT-'
-        elif i in ['interKpShi']:
-            aggrDataSName += 'SHI-'
-        elif i in ['IBLP-DEN', 'iblpDen']:
-            aggrDataSName += 'D-'
-        elif i in ['IBLP-DEN2', 'iblpDen2']:
-            aggrDataSName += 'D2-'
-        elif i in ['IBLP-ZHANG', 'iblpZhang']:
-            aggrDataSName += 'Z-'
-        elif i in ['IBLP-ZHANG2', 'iblpZhang2']:
-            aggrDataSName += 'Z2-'
-        elif i in ['BENCHMARK']:
-            aggrDataSName += 'BENCH-'
-        else:
-            aggrDataSName += i + '-'
-    aggrDataSName = aggrDataSName[:len(aggrDataSName)-1]
+        if i == 'MIBLP-XU':
+            name = name + 'X-'
+        elif i == "IBLP-FIS":
+            name = name + 'F-'
+        elif i == 'INTERD-DEN':
+            name = name + 'INT-'
+        elif i == 'IBLP-DEN':
+            name = name + 'D-'
+        elif i == 'IBLP-DEN2':
+            name = name + 'D2-'
+        elif i == 'IBLP-ZHANG':
+            name = name + 'Z-'
+        elif i == 'IBLP-ZHANG2':
+            name = name + 'Z2-'
+        elif i == 'BENCHMARK':
+            name = name + 'BENCH-'
+    name = name[:len(name)-1]
 elif len(dataSets) == 1:
-    aggrDataSName = dataSets[0]
-
+    name = dataSets[0]
 
 # specify file names
 file_txt = "ltx_tb_cut.txt"
-file_csv_out = "summary_" if aggrDataSName == '' else "summary_"+aggrDataSName
-file_csv_in = params['fileCsvIn'] # file_csv_in = "/home/ted/Res/MibS/saharCutMibSPaper/rev5/summary_D-D2-Z2.csv"
+file_csv_out = "summary_" if name == '' else "summary_"+name
+file_csv_in = "/home/ted/Res/MibS/saharCutMibSPaper/rev5/summary_D-D2-Z2.csv"
 
-if not file_csv_in:
-    df_r = parseOutput(outputDir, versions, scenarios, keywords, dataSets, aggrDataSName)
+if 1:
+    df_r = parseOutput(outputDir, versions, scenarios, keywords, dataSets, name)
     export(df_r, columns, file_csv_out)
 
     # This section of code exports a CSV with just the instances that could be solved
@@ -592,9 +523,7 @@ plotCols = {
     #'cg_called': ["CG Calls", 10],
     #'cg_failed': ["CG Failures", 10],
     #'cg_fail_rate': ['CG Failre Rate', 10],
-    #"100_gap": ["Gap After 100 Nodes", 10],
-    'idic_ifd_time': ["Finding IFDs total CPU Time", 50],
-    'idic_ifd_avg_time': ["Finding IFDs average CPU Time", 60]
+    #"100_gap": ["Gap After 100 Nodes", 10]
 }
 
 baseline=None
@@ -606,20 +535,17 @@ baseline=None
 #baseline = ('FracWatermelon (frac)', '1.2-opt')
 #baseline = ('Benders Interdict (link)', '1.2.1-opt')
 #baseline = ('LIntISICType1-frac','1.2.2-opt-4')
-# baseline = ('noCut+MIP', '1.2.2-opt')
+baseline = ('noCut+MIP', '1.2.2-opt')
 #baseline = ('noCut', '1.2.2-opt')
 #baseline = ('XYIntISICType1-frac', '1.2.2-opt')
 #baseline = ('Branch on linking variables', '1.2.1-opt')
-baseline = ("MibS_onlyIDIC_fracB", "idbc")
-# baseline = ("MibS_1_2_defaultB", "idbc")
-
 if len(versions) > 1:
     versionlegend = True
 else:
     versionlegend = False
     
-if aggrDataSName != '':
-    dataSets = [aggrDataSName]
+if name != '':
+    dataSets = [name]
         
 for ds in dataSets:
     df_all_solved, df_solved, df_has_soln = dropFilter(df_proc, scenarios, ds)
@@ -677,7 +603,7 @@ for ds in dataSets:
                         versionlegend = versionlegend
                     )
             except KeyError:
-                print("   Baseline {} not found, skipping baseline profile.".format(baseline))
+                pass
         if col == 'cpu':
             
             df_time = df_has_soln.xs(

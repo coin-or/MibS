@@ -1,51 +1,36 @@
-# Script to replicate experiments of paper 
-# "Improving Directions in Mixed Integer Bilevel Linear Optimization"
-# Battista F. & Ted K. Ralphs
-# Last edited 2026
+# Script to run MibS with different SL target gap.
+# The script may produce auxiliary folder/files in run directory. 
+# Last edited by yux616
+# Apr 2020 
+# Script path:  /MibS/scripts/analyze
+# Some os function requires Python 3.5+
 
-import os
-import subprocess
+# add arg parser later
 
-from parameters import Parameters
+import sys, os, collections
+import shutil, subprocess
+# from types import FrameType
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+#import matplotlib 
+#import itertools
 
-# Import myrun
-from replication.myrun import mibsParamsInputs, commonParams
+# from runparams import exe, instanceDirs, outputDir, mibsParamsInputs, pbsfile
+# from runparams_cuts import exe, instanceDirs, outputDir, mibsParamsInputs, pbsfile
+from myrun import instanceDirs, outputDir, mibsParamsInputs, pbsfile, testname, versions, commonParams
 
-def writeParamsToFile(outDir, params):
+def runExperiments(exe, instPaths, outDir, versions, params, gaps=[]):
     """
-        Write MibS parameter for each scenario into a file
+        Use to run experiments on local machine. 
     """
-    parampath = os.path.join(outDir, 'parameters')
-    if not os.path.exists(parampath):
-        os.mkdir(parampath)
-    
-    for scenario in params:
-        # for this scenario, make a parameter file and save to specified directory
-        paramsubpath1 = os.path.join(parampath, scenario)
-        if not os.path.exists(paramsubpath1):
-            os.mkdir(paramsubpath1)
-        paramfile = os.path.join(paramsubpath1, scenario + '.par')
-        with open(paramfile, 'w') as file:
-            for k, v in params[scenario].items():
-                file.write(k + ' ' + v + '\n')
-
-
-def runExperiments(instPaths, outDir, versions, params, pbsfile=None, testname='mibs', dryrun=False):
-    """
-        Use to run experiments on local machine or using qsub. 
-    """
-
-    # TODO: integrate gaps call for bounded rationality
+    writeParams = False
 
     # set up output directories
-    if not os.path.exists(outDir):
-        os.mkdir(outDir)
     # use hierarchy:  outDir/version/param_scenario_name/testset_name/
     for v in versions:
-        currpath = os.path.join(outDir, v)
-        if not os.path.exists(currpath):
-            os.mkdir(currpath)
         for scenario in params:
+            # print(scenario)
             currpath = os.path.join(outDir, v, scenario)
             if not os.path.exists(currpath):
                 os.mkdir(currpath)
@@ -53,146 +38,185 @@ def runExperiments(instPaths, outDir, versions, params, pbsfile=None, testname='
                 currsubpath1 = os.path.join(currpath, testset)
                 if not os.path.exists(currsubpath1):
                     os.mkdir(currsubpath1)
+                if gaps: 
+                    for g in gaps:
+                        currsubpath2 = os.path.join(currsubpath1,'BR' + str(g) + 'Output')
+                        if not os.path.exists(currsubpath2):
+                            os.mkdir(currsubpath2)
    
     # if choose to write params into files
     if writeParams:
-       writeParamsToFile(outDir, params)
-    
-    # Where parameter files are
-    parampath = os.path.join(outDir, 'parameters')
-
-    for v in versions:
-        print(f"Version: {v}")
-
-        exe = binariesPath[v]
+        cwd = os.getcwd()
+        parampath = os.path.join(cwd, '../parameters')
+        if not os.path.exists(parampath):
+            os.mkdir(parampath)
+        
         for scenario in params:
-            print(f"   Scenario: {scenario}")
-            paramsubpath = os.path.join(parampath, scenario)     
+            # for this scenario, make a parameter file and save to specified directory
+            paramsubpath1 = os.path.join(parampath, scenario)
+            if not os.path.exists(paramsubpath1):
+                os.mkdir(paramsubpath1)
+            os.chdir(paramsubpath1)
+            file = open(scenario+'.par', 'w')
+            for k, v in params[scenario].items():
+                file.write(k + ' ' + v + '\n')
+            file.close()
+            if gaps:
+                for g in gaps:
+                    src = scenario + '.par'
+                    dst = scenario + '_g'+ str(g) +'.par'
+                    shutil.copyfile(src, dst)
+                    file = open(dst, 'a')
+                    file.write('MibS_slTargetGap ' + str(g) + '\n')
+                    file.close()
+        
+            # run experiments use modified parameter file      
             for testset in instPaths:
-                paramfile = os.path.join(paramsubpath, scenario + '.par')
-                outsubpath = os.path.join(outDir, v, scenario, testset)
-                with os.scandir(instPaths[testset]) as inst_it:
-                    instances = [
-                        instance for instance in inst_it
-                        if instance.name.endswith('.mps') or instance.name.endswith('.mps.gz')
-                    ]
-
-                total_instances = len(instances)
-                print(f"      Dataset: {testset} ({total_instances} instances)")
-                for index, instance in enumerate(instances, start=1):
-                    remaining = total_instances - index
-
-                    if instance.name.endswith('.mps'):
-                        auxname = instance.path[:-4] + ".aux"
-                        outname = os.path.join(outsubpath, instance.name[:-4] + '.out')
-                        errname = os.path.join(outsubpath, instance.name[:-4] + ".err")
-                    elif instance.name.endswith('.mps.gz'):
-                        auxname = instance.path[:-7] + ".aux"
-                        outname = os.path.join(outsubpath, instance.name[:-7] + '.out')
-                        errname = os.path.join(outsubpath, instance.name[:-7] + ".err")
-                    else:
-                        # Something went wrong. Raise exception and exit.
-                        raise ValueError("Unexpected file extension!")
-
-                    print(
-                        "         "
-                        f"Instance: {instance.name} "
-                        f"({index}/{total_instances}, {remaining} remaining)"
-                    )
-
-                    # Check if output file already exists and is complete
-                    isComplete = False
-                    if os.path.exists(outname):
-                        with open(outname, 'r') as f:
-                            isComplete = "Number of problems (VF) solved" in f.read()
-                    
-                    isComplete = isComplete and (os.path.isfile(errname) and \
-                                           os.path.getsize(errname) == 0)
-                    
-                    if not isComplete:
-                        # prepare command for execution
-                        if pbsfile:
-                            # qsub 
-                            argList = ["qsub", "-v", 
-                                            "EXECUTABLE="+exe+","
-                                            +"INSTANCENAME="+instance.path+","
-                                            +"AUXNAME="+auxname+".aux"]
-                        else:
-                            # Local
-                            argList = [exe,
-                                        "-Alps_instance", instance.path,
-                                        "-MibS_auxiliaryInfoFile", auxname]
-
-                        # How do we pass parameters?      
-                        if writeParams:
-                            # Using file previously created
-                            if pbsfile:
-                                argList[-1] += ",PARAMARG=-param " + paramfile
-                            else:
-                                argList += ["-param", paramfile]
-                        else:
-                            # Using command line
+                if gaps: 
+                    for g in gaps:
+                        paramfile = os.path.join(paramsubpath1, scenario + '_g'+ str(g) +'.par')
+                        outsubpath = os.path.join(outDir, scenario, testset,'BR' + str(g) + 'Output')
+                        os.chdir(outsubpath)   
+                        with os.scandir(instPaths[testset]) as inst_it: 
+                            for instance in inst_it:
+                                if instance.name.endswith('.mps'):
+                                    outname = instance.name[:-4]+'.out'
+                                    outfile = open(outname,'w')
+                                    subprocess.run([exe, "-param", paramfile,
+                                                    "-Alps_instance", instance.path,
+                                                    "-MibS_auxiliaryInfoFile", instance.path[:-4]+".aux",
+                                                    ],
+                                                    stdout=outfile)
+                                    outfile.close()
+                                    print('Complete {} with gap {}'.format(instance.name, g))
+                else:
+                    pass # add alternative call information
+        # remove paramter files created earlier?   
+    else:
+        # run experiments use command line paramters
+        for v in versions:
+            for scenario in params:
+                for testset in instPaths:
+                    if gaps: 
+                        for g in gaps:
                             paramcmd = ' -'.join(' '.join(_) for _ in params[scenario].items())
-                            paramcmd = '-' + paramcmd
-                            if pbsfile:
-                                argList[-1] += ",PARAMARG=" + paramcmd
-                            else:
-                                argList += paramcmd.split()
-                        
-                        if dryrun:
-                            print("            Dry run: " + ' '.join(argList))
-                            continue
-
-                        # Run command and redirect output to outfile and errfile
-                        if pbsfile:
-                            argList += ["-o", outname,
-                                        "-e", errname,
-                                        "-N", testname,
-                                        pbsfile]
-                            subprocess.run(argList)
-                            print("            Submitted")
-
-                        else: 
-                            outfile = open(outname,'w')
-                            errfile = open(errname, 'w')
-                            subprocess.run(argList, stdout=outfile, stderr=errfile)
-                            outfile.close()
-                            errfile.close()
-                            print("            Complete")
-    
+                            paramcmd = '-' + paramcmd + ' -MibS_slTargetGap ' + str(g)
+                            # print(paramcmd)
+                            outsubpath = os.path.join(outDir, v, scenario, testset,'BR' + str(g) + 'Output')
+                            os.chdir(outsubpath)   
+                            with os.scandir(instPaths[testset]) as inst_it: 
+                                for instance in inst_it:
+                                    if instance.name.endswith('.mps'):
+                                        outname = instance.name[:-4]+'.out'
+                                        outfile = open(outname,'w')
+                                        subprocess.run([exe,
+                                                        "-Alps_instance", instance.path,
+                                                        "-MibS_auxiliaryInfoFile", instance.path[:-4]+".aux",
+                                                        paramcmd,
+                                                    ],
+                                                       stdout=outfile)
+                                        outfile.close()
+                                        print('Complete {} with gap {}'.format(instance.name, g))
                     else:
-                        print("            Skipping already complete output")
+                        pass # add alternative call information
+    return
+
+def runExperimentsPBS(instPaths, outDir, versions, params, pbsfile, gaps=[]):
+    """
+        Use to submit batch jobs via qsub. 
+    """
+    # set up output directories
+    # use hierarchy:  outDir/version/param_scenario_name/testset_name
+    for v in versions:
+        for scenario in params:
+            for testset in instPaths:
+                if gaps: 
+                    for g in gaps:
+                        currsubpath = os.path.join(outDir, v, scenario, testset, 'BR' + str(g) + 'Output')
+                        if not os.path.exists(currsubpath):
+                            os.makedirs(currsubpath)
+                        else:
+                            shutil.rmtree(currsubpath, ignore_errors=True)
+                            os.makedirs(currsubpath, exist_ok=True)      
+                else:
+                    currsubpath = os.path.join(outDir, v, scenario, testset)
+                    if not os.path.exists(currsubpath):
+                        os.makedirs(currsubpath)
+                    else:
+                        print('Directory already exists! Ignoring...')
+                        #sys.exit()
+                        #shutil.rmtree(currsubpath, ignore_errors=True)
+                        #os.makedirs(currsubpath, exist_ok=True)  
+
+    # submit experiments use command line paramters
+    # see .pbs file anc comments for job submission arguments
+    for v in versions:
+        if v == 'ib':
+            exe = '/home/ted/Projects/build-mibs-debug-no-cplex/bin/mibs'
+        if v == '1.1':
+            exe = '/home/ted/tmp/COIN/build-mibs-1.1-debug/bin/mibs'
+        if v == '1.2-opt':
+            #exe = '/home/ted/Projects/build-mibs-1.2/bin/mibs'
+            exe = '/home/ted/Projects/build-mibs-cplex-1.2/bin/mibs'
+        if v == 'pr-92':
+            exe = '/home/ted/Projects/build-mibs-pr-92/bin/mibs'
+                
+        for scenario in params:
+            for testset in instPaths:
+                paramcmd = ' -'.join(' '.join(_) for _ in params[scenario].items())
+                if gaps: 
+                    for g in gaps:
+                        paramcmd_g = '-' + paramcmd + ' -MibS_slTargetGap ' + str(g)
+                        # print(paramcmd)
+                        outsubpath = os.path.join(outDir, v, scenario, testset,'BR' + str(g) + 'Output')
+                        os.chdir(outsubpath)   
+                        with os.scandir(instPaths[testset]) as inst_it: 
+                            for instance in inst_it:
+                                if instance.name.endswith('.mps'):
+                                    outfile = os.path.join(outsubpath, instance.name[:-4]+'.out')
+                                    errfile = os.path.join(outsubpath, instance.name[:-4]+'.err')
+                                    subprocess.run(["qsub", "-v", 
+                                                    "EXECUTABLE="+exe+","
+                                                    +"INSTANCENAME="+instance.path+","
+                                                    +"AUXNAME="+instance.path[:-4]+".aux"+","
+                                                    +"PARAMARG="+paramcmd_g,
+                                                    "-o", outfile,
+                                                    "-e", errfile,
+                                                    "-N", testname,
+                                                    pbsfile])
+                else:
+                    outsubpath = os.path.join(outDir, v, scenario, testset)
+                    os.chdir(outsubpath)   
+                    with os.scandir(instPaths[testset]) as inst_it: 
+                        for instance in inst_it:
+                            if instance.name.endswith('.mps'):
+                                outfile = os.path.join(outsubpath, instance.name[:-4]+'.out')
+                                errfile = os.path.join(outsubpath, instance.name[:-4]+'.err')
+                                if not os.path.exists(outfile):
+                                    subprocess.run(["qsub", "-v", 
+                                                    "EXECUTABLE="+exe+","
+                                                    +"INSTANCENAME="+instance.path+","
+                                                    +"AUXNAME="+instance.path[:-4]+".aux"+","
+                                                    +"PARAMARG="+paramcmd,
+                                                    "-o", outfile,
+                                                    "-e", errfile,
+                                                    "-N", testname,
+                                                    pbsfile])
+                                else:
+                                    print("File", outfile, "exists!")
+    return                    
 
 if __name__ == "__main__":
 
-    # Update mibsParamsInputs with commonParams
     for t in mibsParamsInputs:
         mibsParamsInputs[t].update(commonParams)
 
-    # Read arguments from CLI
-    params = Parameters()
-    params.parse()
-
-    # Validate required arguments
-    if  not params['binariesPath'] or \
-        not params['instanceDirs']:
-          raise ValueError("Missing required arguments: --binariesPath, --instanceDirs, are required.")
-    
-    binariesPath = params['binariesPath']
-    instanceDirs = params['instanceDirs']
-    versions = params['versions']
-    outputDir = params['outputDir']
-    writeParams = params['writeParams']
-    testName = params['testName']
-    pbsFile = params['pbsFile']
-    dryRun = params['dryRun']
-
     ######################### Run Experimests #########################
-    runExperiments(instanceDirs, 
-                   outputDir, 
-                   versions, 
-                   mibsParamsInputs, 
-                   pbsfile=pbsFile, 
-                   testname=testName,
-                   dryrun=dryRun)
+    # local: provide paths in runparams.py
+    # runExperiments(exe, instanceDirs, outputDir, versions, mibsParamsInputs, gaps)
     
+    # using pbs file: provide paths in runparams.py
+    runExperimentsPBS(instanceDirs, outputDir, versions, mibsParamsInputs, pbsfile)
+    
+
+

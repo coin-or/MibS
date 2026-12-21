@@ -15,40 +15,6 @@ import subprocess
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
-import matplotlib as mpl
-
-
-COLOR_PALETTE = "tab20"
-
-ZERO_GAP = 1e-7
-
-INFINITY = 1e11
-
-
-def get_plot_colors(num_lines, palette=COLOR_PALETTE):
-    """
-    Return a list of colors sampled from a named Matplotlib palette.
-
-    Resampling lets us request one color per plotted configuration while
-    keeping a consistent palette choice across the plotting functions.
-    """
-    if num_lines <= 0:
-        return []
-
-    base_cmap = mpl.colormaps.get_cmap(palette)
-    # Qualitative palettes such as tab20 have a fixed number of distinct base
-    # colors; warn when we need more plotted series than that.
-    palette_size = getattr(base_cmap, "N", None)
-    if palette_size is not None and num_lines > palette_size:
-        print(
-            "Warning: plotting %d configurations with palette '%s', which "
-            "provides %d base colors. Colors may repeat or become hard to "
-            "distinguish." % (num_lines, palette, palette_size)
-        )
-
-    # Resample the palette so each series gets a deterministic color slot.
-    cmap = base_cmap.resampled(num_lines)
-    return [cmap(i) for i in range(num_lines)]
 
 def parseInstanceOutput(o_entry, d_entry, results, keywords, opt_values, etol):
 
@@ -95,18 +61,6 @@ def parseInstanceOutput(o_entry, d_entry, results, keywords, opt_values, etol):
     results['num_ben_binary'].append(0)
     results["vf_solved"].append("")
     results["ub_solved"].append("")
-    #### BatRalImproving25 (ID paper)
-    # Pre-pending IDBC to differentiate from stable MIBS versions
-    results['IDBC_num_int_idic'].append(0)
-    results['IDBC_num_frac_idic'].append(0)
-    results['IDBC_ls_cpu'].append(0)
-    results['IDBC_milp_cpu'].append(0)
-    results["IDBC_int_idic_called"].append(0)
-    results["IDBC_int_idic_failed"].append(0)
-    results["IDBC_frac_idic_called"].append(0)
-    results["IDBC_frac_idic_failed"].append(0)
-    results['IDBC_idic_ls_time'].append(0)
-    results['IDBC_idic_milp_time'].append(0)
     #if ('1.0.0-opt' not in versions and
     #    'filmosi' not in versions):
     if 1:
@@ -137,13 +91,6 @@ def parseInstanceOutput(o_entry, d_entry, results, keywords, opt_values, etol):
             elif keywords["nodes"] in line or \
                  keywords["nodes_full_proc"] in line:
                 results["nodes"].append(int(line.split(":")[1]))
-
-            #### BatRalImproving25 (ID paper)
-            # feb:  since I keywords["cpu"] is a substring of 
-            #       keywords["IDBC_ls_cpu"], I had to put this check before 
-            #       the check for keywords["cpu"]
-            elif keywords["IDBC_ls_cpu"] in line:
-                results['IDBC_idic_ls_time'][-1] = float(line.split(':')[-1])
 
             elif keywords["cpu"] in line:
                 results["cpu"].append( float((line.split(":")[1]).split()[0]))
@@ -312,24 +259,6 @@ def parseInstanceOutput(o_entry, d_entry, results, keywords, opt_values, etol):
                     results["solved"].append(False)
             elif 'User cuts applied:' in line:
                 results["num_cuts"][-1] = int(line.split()[3])
-
-            #### BatRalImproving25 (ID paper)
-            elif keywords['IDBC_num_int_idic'] in line:
-                results["IDBC_int_idic_called"][-1] = (int(line.split(' ')[-1]))
-                results["IDBC_num_int_idic"][-1] = (int(line.split(' ')[-5]))
-                results["IDBC_int_idic_failed"][-1] = results["IDBC_int_idic_called"][-1] \
-                                                        - results["IDBC_num_int_idic"][-1]
-                
-            elif keywords['IDBC_num_frac_idic'] in line:
-                results["IDBC_frac_idic_called"][-1] = (int(line.split(' ')[-1]))
-                results["IDBC_num_frac_idic"][-1] = (int(line.split(' ')[-5]))
-                results["IDBC_frac_idic_failed"][-1] = results["IDBC_frac_idic_called"][-1] \
-                                                        - results["IDBC_num_frac_idic"][-1]
-
-            elif keywords["IDBC_milp_cpu"] in line:
-                results['IDBC_idic_milp_time'][-1] = float(line.split(':')[-1])
-                
-            
             else:
                 pass
 
@@ -475,7 +404,7 @@ def parseOutput(outputDir, versions, scenarios, keywords, dataSets,
                                 for k in range(len(a)):
                                     if a[k] != a[0]:
                                         print(k)
-                                        # print(results[b[k]])
+                                        print(results[b[k]])
                                         print(o_entry.path+"!!!!!!!!!!!!!", b[k])
                                     
     if debug:
@@ -490,14 +419,6 @@ def parseOutput(outputDir, versions, scenarios, keywords, dataSets,
         df["chk_feas_time"] = df["ub_time"] + df["vf_time"]
         df["chk_feas_time"] = df["chk_feas_time"].astype(float).round(2)
     #df_result["cpu"] = df_result["cpu"].astype(float).round(2)
-
-    if 'idbc' in versions:
-        # sum idic_milp_time+idic_ls_time -> idic_ifd_time
-        df["idic_called"] = df["IDBC_int_idic_called"] + df["IDBC_frac_idic_called"]
-        df["idic_ifd_time"] = df["IDBC_idic_ls_time"] + df["IDBC_idic_milp_time"]
-        # compute average ifd time per idic call
-        df["idic_ifd_avg_time"] = df["idic_ifd_time"] / df["idic_called"]
-        df["idic_ifd_avg_time"] = df["idic_ifd_avg_time"].fillna(0)
 
     return df
 
@@ -612,10 +533,10 @@ def dropFilter(df, scenarios, ds):
         plotCol: columns to make single plots
         scenarios: scenarios on one plot
     """
-    df = df.loc[:, scenarios.values()].copy()
+    df = df[scenarios.values()]
     # replace unsolved cases by a large number
     for scn in df.columns:
-        df[scn] = pd.to_numeric(df[scn], errors="coerce").replace(np.nan, INFINITY)
+        df[scn] = pd.to_numeric(df[scn], errors="coerce").replace(np.nan, 1e11)
     # apply index filter on solution time
     df_time = df.xs(
         (ds, "cpu"), level=["datasets", "fields"], axis=1, drop_level=True
@@ -626,17 +547,6 @@ def dropFilter(df, scenarios, ds):
     df_gap = df.xs(
         (ds, "gap"), level=["datasets", "fields"], axis=1, drop_level=True
     ).copy()
-    # replace time-limit cases by a large number, except for the ones listed here,
-    # which are still meaningful when a run is not solved.
-    to_keep = ["solved", "gap", "root_gap", "100_gap", "objval"]
-    for scn in df.columns:
-        if scn[2] == ds and scn[3] not in to_keep:
-            df.loc[df_solved[scn[:2]] != True, scn] = INFINITY
-    # replace 0 gap with a small number to avoid 0/0 in the ratio in baseline
-    gap_cols = ["gap", "root_gap", "100_gap"]
-    for scn in df.columns:
-        if scn[2] == ds and scn[3] in gap_cols:
-            df.loc[df[scn] == 0, scn] = ZERO_GAP
     # df_time = pd.to_numeric(df_time, errors='coerce').replace(np.nan, 36000)
     # filter out cases where time is < 5'' or > 3600'' for all methods
     col_list = df_time.columns.values.tolist()
@@ -644,14 +554,13 @@ def dropFilter(df, scenarios, ds):
     drop_all_unsolved = df_solved[(df_solved[col_list] != True).all(axis=1)].index.tolist()
     drop_any_unsolved = df_solved[(df_solved[col_list] != True).any(axis=1)].index.tolist()
     drop_no_gap = df_gap[(df_gap[col_list] >= 1000000).all(axis=1)].index.tolist()
-    if 0: #ds == 'INTERD-DEN':
+    if 1: #ds == 'INTERD-DEN':
         drop_easy = df_time[(df_time[col_list] < 1).all(axis=1)].index.tolist()
         drop_small_time = df_time[(df_time[col_list] <= 0.01).any(axis=1)].index.tolist()
         drop_list_time = list(set(drop_easy) | set(drop_all_unsolved) | set(drop_small_time))
     else:
         drop_easy = df_time[(df_time[col_list] < 5).all(axis=1)].index.tolist()
-        drop_small_time = df_time[(df_time[col_list] <= 0.01).any(axis=1)].index.tolist()
-        drop_list_time = list(set(drop_easy) | set(drop_all_unsolved) | set(drop_small_time))
+        drop_list_time = list(set(drop_easy) | set(drop_all_unsolved))
     ##drop_list_time.extend(["cap6000-0.100000","cap6000-0.500000","cap6000-0.900000"])
     #drop_list_gap.extend(["cap6000-0.100000","cap6000-0.500000","cap6000-0.900000"])
 
@@ -675,8 +584,7 @@ def dropFilter(df, scenarios, ds):
 
 def plotPerfProf(
         df, versions, plotname="perf_profile", plottitle="Performance Profile",
-        xmin=0.0, xmax=None, legendnames={}, versionlegend=False,
-        legendloc="lower right"
+        xmin=0.0, xmax=None, legendnames={}, versionlegend=False
 ):
     """
     Generate a performance profile plot for the given dataframe.
@@ -704,9 +612,7 @@ def plotPerfProf(
 
     #print(df["virtual_best"])
     
-    colors = get_plot_colors(len(col_list))
-
-    for i, col in enumerate(col_list):
+    for col in col_list:
         #print(col)
         # for each col, compute ratio
         ratios = df[col] / df["virtual_best"]
@@ -751,13 +657,12 @@ def plotPerfProf(
             y_val.append(1.0)
 
         if legendnames:
-            plt.plot(x_val, y_val, label=legendnames[col], color=colors[i])
+            # , color=colors[i])
+            plt.plot(x_val, y_val, label=legendnames[col])
         elif versionlegend:
-            plt.plot(
-                x_val, y_val, label=col[0]+':'+versions[col[1]], color=colors[i]
-            )
+            plt.plot(x_val, y_val, label=col[0]+':'+versions[col[1]])  # , color=colors[i])
         else:
-            plt.plot(x_val, y_val, label=col[0], color=colors[i])
+            plt.plot(x_val, y_val, label=col[0])  # , color=colors[i])
 
     # set plot properties
     ax.set_xlim(xmin, xmax)
@@ -769,23 +674,21 @@ def plotPerfProf(
     ax.set_xlabel("Multiple of virtual best")
     ax.set_ylabel("Fraction of instances")
     ax.legend(
-        loc=legendloc,
+        loc="lower right",
         #bbox_to_anchor=(0.9, 0.9),
         markerscale=1.25,
         frameon=True,
         labelspacing=0.35,
-        fontsize="small",
+        fontsize="x-small",
     )
 
     fig.tight_layout()
     fig.savefig(plotname, dpi=fig.dpi)
-    plt.close(fig)
 
 
 def plotCumProf(df_time, df_gap, versions, plotname="cum_profile",
                 plottitle = "Cumulative Profile",
-                legendnames={}, versionlegend=False,
-                legendloc="lower right"):
+                legendnames={}, versionlegend=False):
 
     fig = plt.figure()
     gs = fig.add_gridspec(1, 2, wspace=0)
@@ -802,9 +705,7 @@ def plotCumProf(df_time, df_gap, versions, plotname="cum_profile",
     #     print(df_time)
     #     print(df_gap)
 
-    colors = get_plot_colors(len(col_list))
-
-    for i, col in enumerate(col_list):
+    for col in col_list:
         #print(col)
         times = df_time[col]
         #print(times)
@@ -813,14 +714,11 @@ def plotCumProf(df_time, df_gap, versions, plotname="cum_profile",
         #print(cum_frac)
         x_val = []
         if legendnames:
-            ax[0].plot(time_buckets, cum_frac, label=legendnames[col], color=colors[i])
+            ax[0].plot(time_buckets, cum_frac, label=legendnames[col])
         elif versionlegend:
-            ax[0].plot(
-                time_buckets, cum_frac, label=col[0]+':'+versions[col[1]],
-                color=colors[i]
-            )
+            ax[0].plot(time_buckets, cum_frac, label=col[0]+':'+versions[col[1]])  # , color=colors[i])
         else:
-            ax[0].plot(time_buckets, cum_frac, label=col[0], color=colors[i])
+            ax[0].plot(time_buckets, cum_frac, label=col[0])
 
     ax[0].set_xlim(0, 3599)
     ax[0].set_ylim(0.0, 1)
@@ -830,9 +728,9 @@ def plotCumProf(df_time, df_gap, versions, plotname="cum_profile",
     ax[0].set_xlabel("Time")
     ax[0].set_ylabel("Fraction of instances")
 
-    gap_buckets = np.linspace(ZERO_GAP, 100, 1000)
+    gap_buckets = np.linspace(0, 100, 1000)
 
-    for i, col in enumerate(col_list):
+    for col in col_list:
         #print(col)
         gaps = df_gap[col]
         #print(gaps)
@@ -841,27 +739,21 @@ def plotCumProf(df_time, df_gap, versions, plotname="cum_profile",
         #print(cum_frac)
         x_val = []
         if legendnames:
-            ax[1].plot(gap_buckets, cum_frac, label=legendnames[col], color=colors[i])
+            ax[1].plot(gap_buckets, cum_frac, label=legendnames[col])
         elif versionlegend:
-            ax[1].plot(
-                gap_buckets, cum_frac, label=col[0]+':'+versions[col[1]],
-                color=colors[i]
-            )
+            ax[1].plot(gap_buckets, cum_frac, label=col[0]+':'+versions[col[1]])  # , color=colors[i])
         else:
-            ax[1].plot(gap_buckets, cum_frac, label=col[0], color=colors[i])
+            ax[1].plot(gap_buckets, cum_frac, label=col[0])
 
     ax[1].set_xlim(0.0, 100)
     ax[1].tick_params(axis="both", direction="in", right=True)
-    handles, labels = ax[1].get_legend_handles_labels()
-    legendAx = ax[0] if legendloc.endswith("left") else ax[1]
-    legendAx.legend(
-        handles, labels,
-        loc=legendloc,
+    ax[1].legend(
+        loc="lower right",
         #bbox_to_anchor=(0.9, 0.95),
         markerscale=1.25,
         frameon=True,
         labelspacing=0.35,
-        fontsize="small",
+        fontsize="x-small",
     )
 
     # set other figure elements
@@ -871,14 +763,12 @@ def plotCumProf(df_time, df_gap, versions, plotname="cum_profile",
     fig.suptitle(plottitle)
     fig.tight_layout()
     fig.savefig(plotname, dpi=fig.dpi)
-    plt.close(fig)
     # fig.savefig("./performance/barchart/"+plotname+'.eps', format='eps', dpi=600)
 
 def plotBaselineProf(
         df, versions, baseline, plotname="base_profile",
         plottitle="Baseline Profile",
-        xmin=0.0, xmax=None, legendnames={}, versionlegend=False,
-        legendloc="lower right"
+        xmin=0.0, xmax=None, legendnames={}, versionlegend=False
 ):
     """
     Generate a performance profile plot for the given dataframe.
@@ -892,7 +782,6 @@ def plotBaselineProf(
         xmin: the smallest x-ticker to display; set by xlim
         xmax: the largest x-ticker to display; set by xlim
         displaynames: a dictionary contains legend name; using df col name if not given
-        legendloc: corner of the plot the legend is drawn in
     """
 
     fig = plt.figure()
@@ -905,12 +794,6 @@ def plotBaselineProf(
 
     # find min value in the dataframe
     col_list = df.columns.values.tolist()
-
-    plot_cols = [
-        col for col in col_list if col != baseline and col[0] != "virtual_best"
-    ]
-    colors = get_plot_colors(len(plot_cols))
-    color_by_col = dict(zip(plot_cols, colors))
 
     for col in col_list:
         if col == baseline or col[0] == "virtual_best":
@@ -961,16 +844,12 @@ def plotBaselineProf(
                 y_val.extend([cum_frac[j], cum_frac[j + 1]])
 
             if legendnames:
-                ax[0].plot(
-                    x_val, y_val, label=legendnames[col], color=color_by_col[col]
-                )
+                # , color=colors[i])
+                ax[0].plot(x_val, y_val, label=legendnames[col])
             elif versionlegend:
-                ax[0].plot(
-                    x_val, y_val, label=col[0]+':'+versions[col[1]],
-                    color=color_by_col[col]
-                )
+                ax[0].plot(x_val, y_val, label=col[0]+':'+versions[col[1]])  # , color=colors[i])
             else:
-                ax[0].plot(x_val, y_val, label=col[0], color=color_by_col[col])
+                ax[0].plot(x_val, y_val, label=col[0])  # , color=colors[i])
 
         # add turning points and form series to plot
         x_val = []
@@ -990,16 +869,12 @@ def plotBaselineProf(
             y_val.extend([cum_frac[k+j], cum_frac[k+j+1]])
 
         if legendnames:
-            ax[1].plot(
-                x_val, y_val, label=legendnames[col], color=color_by_col[col]
-            )
+            # , color=colors[i])
+            ax[1].plot(x_val, y_val, label=legendnames[col])
         elif versionlegend:
-            ax[1].plot(
-                x_val, y_val, label=col[0]+':'+versions[col[1]],
-                color=color_by_col[col]
-            )
+            ax[1].plot(x_val, y_val, label=col[0]+':'+versions[col[1]])  # , color=colors[i])
         else:
-            ax[1].plot(x_val, y_val, label=col[0], color=color_by_col[col])
+            ax[1].plot(x_val, y_val, label=col[0])  # , color=colors[i])
 
     # set plot properties
     ax[0].set_xlim(0, 1)
@@ -1009,16 +884,13 @@ def plotBaselineProf(
     ax[1].set_xlim(1, xmax)
     ax[1].label_outer()
     ax[1].tick_params(axis="both", direction="in", right=True)
-
-    handles, labels = ax[1].get_legend_handles_labels()
-    legendAx = ax[0] if legendloc.endswith("left") else ax[1]
-    legendAx.legend(
-        handles, labels,
-        loc=legendloc,
+    ax[1].legend(
+        loc="lower right",
+        #bbox_to_anchor=(0.9, 0.05),
         markerscale=1.25,
         frameon=True,
         labelspacing=0.35,
-        fontsize="small",
+        fontsize="x-small",
     )
 
     if versionlegend:
@@ -1029,13 +901,11 @@ def plotBaselineProf(
     fig.suptitle(plottitle)
     fig.tight_layout()
     fig.savefig(plotname, dpi=fig.dpi)
-    plt.close(fig)
 
 def plotBaselineProfSingle(
         df, versions, baseline, plotname="base_profile",
         plottitle="Baseline Profile",
-        xmin=0.0, xmax=None, legendnames={}, versionlegend=False,
-        legendloc="upper left"
+        xmin=0.0, xmax=None, legendnames={}, versionlegend=False
 ):
     """
     Generate a performance profile plot for the given dataframe.
@@ -1059,12 +929,6 @@ def plotBaselineProfSingle(
 
     # find min value in the dataframe
     col_list = df.columns.values.tolist()
-
-    plot_cols = [
-        col for col in col_list if col != baseline and col[0] != "virtual_best"
-    ]
-    colors = get_plot_colors(len(plot_cols))
-    color_by_col = dict(zip(plot_cols, colors))
 
     for col in col_list:
         if col == baseline or col[0] == "virtual_best":
@@ -1107,14 +971,12 @@ def plotBaselineProfSingle(
             y_val.extend([cum_frac[j], cum_frac[j + 1]])
 
         if legendnames:
-            plt.plot(x_val, y_val, label=legendnames[col], color=color_by_col[col])
+            # , color=colors[i])
+            plt.plot(x_val, y_val, label=legendnames[col])
         elif versionlegend:
-            plt.plot(
-                x_val, y_val, label=col[0]+':'+versions[col[1]],
-                color=color_by_col[col]
-            )
+            plt.plot(x_val, y_val, label=col[0]+':'+versions[col[1]])  # , color=colors[i])
         else:
-            plt.plot(x_val, y_val, label=col[0], color=color_by_col[col])
+            plt.plot(x_val, y_val, label=col[0])  # , color=colors[i])
 
     # set plot properties
     ax.set_xlim(0, 1)
@@ -1129,14 +991,14 @@ def plotBaselineProfSingle(
         ax.set_xlabel("Ratio of baseline: "+baseline[0])
     ax.set_ylabel("Fraction of instances")
     ax.legend(
-        loc=legendloc,
+        loc="upper left",
         #bbox_to_anchor=(0.9, 0.05),
         markerscale=1.25,
         frameon=True,
         labelspacing=0.35,
-        fontsize="small",
+        fontsize="x-small",
     )
 
     fig.tight_layout()
     fig.savefig(plotname, dpi=fig.dpi)
-    plt.close(fig)
+

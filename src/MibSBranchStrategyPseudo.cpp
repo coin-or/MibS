@@ -143,6 +143,7 @@ MibSBranchStrategyPseudo::createCandBranchObjects(int numPassesLeft, double ub)
     firstObjects.clear();
     
     bool fractionalLinkingVar(false), fractionalLowerVar(false);
+    bool allVarsIntegral(true);
     
     MibSBranchingStrategy branchPar = static_cast<MibSBranchingStrategy>
        (mibsmodel->MibSPar_->entry(MibSParams::branchStrategy));
@@ -158,15 +159,30 @@ MibSBranchStrategyPseudo::createCandBranchObjects(int numPassesLeft, double ub)
        }
     }
     
-    // Check for fractional lower level variables variables
+    // Check for fractional lower level variables
     if(branchPar == MibSBranchingStrategyLower){
        for (i = 0; i < numCols; ++i) {
           if (fabs(floor(solution[i] + 0.5) - solution[i]) > etol &&
-              varType[i] == MibSVarLower){
+              varType[i] == MibSVarLower && colType[i] == 'C'){
              fractionalLowerVar = true;
              break;
           }
        }
+    }
+    
+    // Check for fractional variables overall
+    if(branchPar == MibSBranchingStrategyFractional){
+       for (i = 0; i < numCols; ++i) {
+          if (fabs(floor(solution[i] + 0.5) - solution[i]) > etol &&
+              colType[i] != 'C'){
+             allVarsIntegral = false;
+             break;
+          }
+       }
+    }
+
+    if (allVarsIntegral){
+       branchPar = MibSBranchingStrategyLinking;
     }
     
     for (i = 0; i < numCols; ++i) {
