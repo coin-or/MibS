@@ -7043,7 +7043,7 @@ void MibSCutGenerator::generateNeighbors(int k, double *wLb, double *wUb, double
 
               // We can increase/decrease w_i of +/-1
               w[frame.var] += dir;
-              objVal += dir * lObjCoeff[frame.var];
+              objVal += dir * lObjSense * lObjCoeff[frame.var];
               
               // for (i = 0; i < lCols; i++){
               //   std::cout << w[i] << " ";
@@ -7133,7 +7133,7 @@ void MibSCutGenerator::generateNeighbors(int k, double *wLb, double *wUb, double
             }
             
             w[frame.var] -= dir;
-            objVal -= dir * lObjCoeff[frame.var];
+            objVal -= dir * lObjSense * lObjCoeff[frame.var];
     }
 
     if (shouldHaltThisFrame) continue;
