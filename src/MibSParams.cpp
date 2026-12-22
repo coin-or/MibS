@@ -464,7 +464,7 @@ MibSParams::setDefaultEntries() {
 
    setEntry(useImprovingDirectionOracle, PARAM_OFF);
 
-   setEntry(useImprovingDirectionPool, PARAM_NOTSET);
+   setEntry(useImprovingDirectionPool, PARAM_OFF);
 
    setEntry(maxImprovingDirectionPoolSize, PARAM_NOTSET);
 
