@@ -7040,6 +7040,9 @@ void MibSCutGenerator::generateNeighbors(int k, double *wLb, double *wUb, double
               }
 
               // Is this feasible? 
+              // Reset the flag first: each direction of this variable
+              // must be judged on its own
+              frame.isFeasible = true;
               for (i = 0; i < lRows; i++){
                 if (G2w[i] - rhs[i] > zerotol){
                   frame.isFeasible = false;
