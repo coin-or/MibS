@@ -390,7 +390,7 @@ MibSTreeNode::process(bool isRoot, bool rampUp)
           if ((depth_ == 0 || 
                (branchPar == MibSBranchingStrategyLinking &&
                 bS->isLinkVarsFixed_) ||
-               branchPar == MibSBranchingStrategyFractional)
+               branchPar != MibSBranchingStrategyLinking)
               && bS->isIntegral_){
 	      tailOffTol = -1;
 	  } else{

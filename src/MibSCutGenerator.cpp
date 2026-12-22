@@ -5655,9 +5655,9 @@ MibSCutGenerator::bendersInterdictionMultipleCuts(BcpsConstraintPool &conPool)
 
   bool allowRemoveCut(localModel_->MibSPar_->entry(MibSParams::allowRemoveCut));
 
-  //when the branching strategy is fractional and the optimal
+  //when the branching strategy is fractional (or lower) and the optimal
   //solution of relaxation is integer, we are forced to generate cut.
-  if(branchPar != MibSBranchingStrategyFractional){
+  if(branchPar == MibSBranchingStrategyLinking){
       if (localModel_->boundingPass_ > 1){
 	  return 0;
       }

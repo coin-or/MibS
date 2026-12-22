@@ -2431,6 +2431,79 @@ MibSModel::userFeasibleSolution(const double * solution, bool &userFeasible)
 }
 
 //#############################################################################
+int
+MibSModel::findBranchingCandidates(const double *solution, bool *candidate)
+{
+    const double *lower = solver()->getColLower();
+    const double *upper = solver()->getColUpper();
+    int numCols = getNumCols();
+    int i, numCands(0);
+
+    MibSBranchingStrategy branchPar = static_cast<MibSBranchingStrategy>
+       (MibSPar_->entry(MibSParams::branchStrategy));
+
+    // Which kinds of integer variables are fractional
+    bool fractionalVar(false), fractionalLinkingVar(false);
+    bool fractionalLowerVar(false);
+    for (i = 0; i < numCols; ++i) {
+       if (colType_[i] == 'C' ||
+           fabs(floor(solution[i] + 0.5) - solution[i]) <= etol_){
+          continue;
+       }
+       fractionalVar = true;
+       if (varType_[i] == MibSVarLinking){
+          fractionalLinkingVar = true;
+       }else if (varType_[i] == MibSVarLower){
+          fractionalLowerVar = true;
+       }
+    }
+
+    // With an integral solution there is nothing fractional to branch on.
+    // A cut may separate the solution; if none does, branching on a linking
+    // variable that is not fixed still removes it from one of the children
+    // (the branching object branches on x <= v and x >= v + 1 at an
+    // integral value v). Once all linking variables are fixed, the
+    // upper-bound problem is solved and the node is pruned instead
+    // (MibSBilevel::checkBilevelFeasibility).
+    if (!fractionalVar){
+       branchPar = MibSBranchingStrategyLinking;
+    }
+
+    for (i = 0; i < numCols; ++i) {
+       candidate[i] = false;
+       if (colType_[i] == 'C'){
+          continue;
+       }
+       bool isFractional = fabs(floor(solution[i] + 0.5) - solution[i]) > etol_;
+       switch (branchPar){
+        case MibSBranchingStrategyLinking:
+          // Fractional linking variables first, then the other linking
+          // variables that are not fixed; once all linking variables are
+          // fixed, any fractional variable
+          if (bS_->isLinkVarsFixed_){
+             candidate[i] = isFractional;
+          }else if (varType_[i] == MibSVarLinking){
+             candidate[i] = isFractional ||
+                (!fractionalLinkingVar && fabs(upper[i] - lower[i]) > etol_);
+          }
+          break;
+        case MibSBranchingStrategyLower:
+          // Fractional lower-level variables first
+          candidate[i] = isFractional &&
+             (varType_[i] == MibSVarLower || !fractionalLowerVar);
+          break;
+        default:
+          candidate[i] = isFractional;
+          break;
+       }
+       if (candidate[i]){
+          numCands++;
+       }
+    }
+    return numCands;
+}
+
+//#############################################################################
 bool
 MibSModel::checkUpperFeasibility(double * solution)
 {
@@ -4196,6 +4269,10 @@ MibSModel::printProblemInfo(){
         MibSBranchingStrategyLinking){
        std::cout << "Branching strategy is to prioritize branching on linking variables."
                  << std::endl;
+    }else if (MibSPar_->entry(MibSParams::branchStrategy) ==
+              MibSBranchingStrategyLower){
+       std::cout << "Branching strategy is to branch on variables with fractional values,"
+                 << " lower-level variables first." << std::endl;
     }else{
        std::cout << "Branching strategy is to branch only on variable with fractional values."
                  << std::endl;

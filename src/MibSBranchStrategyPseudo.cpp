@@ -70,7 +70,7 @@ MibSBranchStrategyPseudo::createCandBranchObjects(int numPassesLeft, double ub)
     int numUpperTightens = 0;
     double lpX, score, downDeg, upDeg, sumDeg = 0.0; 
     
-    bool roundAgain, downKeep, downGood, upKeep, upGood;
+    bool downKeep, downGood, upKeep, upGood;
 
 
     int *lbInd = NULL;
@@ -80,15 +80,10 @@ MibSBranchStrategyPseudo::createCandBranchObjects(int numPassesLeft, double ub)
 
     BlisModel *model = dynamic_cast<BlisModel *>(model_);
     MibSModel *mibsmodel = dynamic_cast<MibSModel *>(model);
-    MibSBilevel *bS = mibsmodel->bS_;
     OsiSolverInterface *solver = model->solver();
    
-    double etol = mibsmodel->etol_;
     int numCols = model->getNumCols();
     int aveIterations = model->getAveIterations();
-    int uN = mibsmodel->upperDim_;
-    int * upperColInd = mibsmodel->getUpperColInd();
-    int * varType = mibsmodel->varType_;
     char * colType = mibsmodel->colType_;
 
     // If upper-level variable is fixed -> fixedVar = 1
@@ -104,7 +99,6 @@ MibSBranchStrategyPseudo::createCandBranchObjects(int numPassesLeft, double ub)
     AlpsKnowledgeBroker *broker = model->getKnowledgeBroker();
     bool maxTimeReached = (broker->timer().getTime() > timeLimit);
     bool selectNow(false);
-    bool isFractional;
     
     if (maxTimeReached || !numPassesLeft) {
         selectNow = true;
@@ -142,80 +136,8 @@ MibSBranchStrategyPseudo::createCandBranchObjects(int numPassesLeft, double ub)
     infObjects.clear();
     firstObjects.clear();
     
-    bool fractionalLinkingVar(false), fractionalLowerVar(false);
-    bool allVarsIntegral(true);
-    
-    MibSBranchingStrategy branchPar = static_cast<MibSBranchingStrategy>
-       (mibsmodel->MibSPar_->entry(MibSParams::branchStrategy));
-
-    // Check for fractional linking variables
-    if(branchPar == MibSBranchingStrategyLinking){
-       for (i = 0; i < numCols; ++i) {
-          if (fabs(floor(solution[i] + 0.5) - solution[i]) > etol &&
-              varType[i] == MibSVarLinking){
-             fractionalLinkingVar = true;
-             break;
-          }
-       }
-    }
-    
-    // Check for fractional lower level variables
-    if(branchPar == MibSBranchingStrategyLower){
-       for (i = 0; i < numCols; ++i) {
-          if (fabs(floor(solution[i] + 0.5) - solution[i]) > etol &&
-              varType[i] == MibSVarLower && colType[i] == 'C'){
-             fractionalLowerVar = true;
-             break;
-          }
-       }
-    }
-    
-    // Check for fractional variables overall
-    if(branchPar == MibSBranchingStrategyFractional){
-       for (i = 0; i < numCols; ++i) {
-          if (fabs(floor(solution[i] + 0.5) - solution[i]) > etol &&
-              colType[i] != 'C'){
-             allVarsIntegral = false;
-             break;
-          }
-       }
-    }
-
-    if (allVarsIntegral){
-       branchPar = MibSBranchingStrategyLinking;
-    }
-    
-    for (i = 0; i < numCols; ++i) {
-       if(colType[i] == 'C'){
-          candidate[i] = false;
-          continue;
-       }
-
-       candidate[i] = false;
-       isFractional = fabs(floor(solution[i] + 0.5) - solution[i]) > etol;
-       switch (branchPar){
-        case MibSBranchingStrategyLinking:
-          if(bS->isLinkVarsFixed_ && isFractional){
-                candidate[i] = true;
-          }else if(varType[i] == MibSVarLinking &&
-                   ((!fractionalLinkingVar && fabs(upper[i]-lower[i]) > etol) ||
-                    isFractional)){
-             candidate[i] = true;
-          }
-          break;
-        case MibSBranchingStrategyFractional:
-          if(isFractional){
-             candidate[i] = true;
-          }
-          break;
-        case MibSBranchingStrategyLower:
-          if (isFractional &&
-              (varType[i] == MibSVarLower || !fractionalLowerVar)){
-             candidate[i] = true;
-          }
-          break;
-       }
-    }
+    // The variables MibS_branchStrategy allows branching on
+    mibsmodel->findBranchingCandidates(solution, candidate);
     
     int index = 0;
     for (i = 0; i < numCols; ++i) {
@@ -246,56 +168,13 @@ MibSBranchStrategyPseudo::createCandBranchObjects(int numPassesLeft, double ub)
     }
             
     if (!numInfs){
-       // In general, we shouldn't end up here. Not sure we eed this.
-#if 1
-       std::cout << "ERROR: PSEUDO: given a integer feasible sol, no fraction variable" << std::endl;
-       assert(0);
-#endif      
-       
-       roundAgain = false;
-       CoinWarmStartBasis * ws = 
-          dynamic_cast<CoinWarmStartBasis*>(solver->getWarmStart());
-
-       if (ws){
-          // Force solution values within bounds
-          for (i = 0; i < numCols; ++i) {
-             lpX = solution[i];
-             if (lpX < lower[i]) {
-                solution[i] = lower[i];
-                roundAgain = true;
-                ws->setStructStatus(i, CoinWarmStartBasis::atLowerBound);
-             } 
-             else if (lpX > upper[i]) {
-                solution[i] = upper[i];
-                roundAgain = true;
-                ws->setStructStatus(i, CoinWarmStartBasis::atUpperBound);
-             } 
-          }
-          
-          if (roundAgain) {
-             // Need resolve and do the second round selection.
-             solver->setWarmStart(ws);
-             delete ws;
-             
-             // Resolve.
-             solver->resolve();
-             
-             if (!solver->isProvenOptimal()) {
-                // Become infeasible, can do nothing. 
-                bStatus = -2;
-                goto TERM_CREATE;
-             }
-             else {
-                // Save new lp solution.
-                memcpy(solution, solver->getColSolution(),
-                       numCols * sizeof(double));
-                objValue = solver->getObjSense() * solver->getObjValue();
-             }
-          } 
-          else {
-             delete ws;
-          }
-       }
+       // Every integer variable is integral and every linking variable is
+       // fixed, but the node was neither pruned nor separated by a cut.
+       // MibSBilevel::checkBilevelFeasibility() solves the upper-bound
+       // problem and prunes such a node, so this should not happen.
+       throw CoinError("No variable to branch on at an unpruned node",
+                       "createCandBranchObjects",
+                       "MibSBranchStrategyPseudo");
     }
 
     //--------------------------------------------------
