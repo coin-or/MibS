@@ -168,6 +168,9 @@ private:
     /** Number of Hypercube Intersection cuts generated **/
     int counterHypercubeIC_;
 
+    /** Number of intersection cuts discarded as numerically unsafe **/
+    int counterDiscardedIC_;
+
     /** Number of Generalized No Good cuts generated **/
     int counterGeneralizedNoGood_;
 

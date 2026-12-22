@@ -161,6 +161,7 @@ MibSModel::initialize()
   counterFracISICFail_ = 0;
   counterBendersInterdict_ = 0;
   counterHypercubeIC_ = 0;
+  counterDiscardedIC_ = 0;
   counterGeneralizedNoGood_ = 0;
   counterBendersBinary_ = 0;
   counterIntegerNoGood_ = 0;

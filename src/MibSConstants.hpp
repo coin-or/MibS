@@ -28,6 +28,13 @@
 #define PARAM_OFF      0
 #define PARAM_ON       1
 
+/*---------  limits for intersection cuts  -----------------------*/
+/* An intersection cut is discarded if the largest absolute value of its   */
+/* coefficients exceeds the smallest by more than this factor, or if the   */
+/* current solution violates it by less than this fraction of the largest. */
+#define MIBS_IC_MAX_DYNAMISM      1.0e9
+#define MIBS_IC_MIN_REL_VIOLATION 1.0e-9
+
 //#############################################################################
 
 enum MibSVarType{
