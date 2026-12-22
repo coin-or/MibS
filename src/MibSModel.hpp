@@ -403,7 +403,7 @@ private:
 public:
 
     MibSModel();
-    ~MibSModel();
+    virtual ~MibSModel();
 
     enum colSign {
        colSignPositive,
@@ -739,6 +739,21 @@ public:
         fixed, whatever the strategy: branching on one of them is then the
         only way, besides a cut, to move away from this solution. **/
     int findBranchingCandidates(const double *solution, bool *candidate);
+
+    /** Create a solver for one of the MILPs that MibS builds and solves
+        while it checks bilevel feasibility, generates cuts and runs its
+        heuristics, such as the lower-level problem and the upper-bound
+        problem. The caller loads the problem into it and deletes it.
+
+        This version creates the solver that MibS_feasCheckSolver names:
+        Cbc, SYMPHONY or CPLEX. To use another OsiSolverInterface, derive
+        a class from MibSModel and override this method. In that case, give
+        MibS_feasCheckSolver a name other than these three: for each of
+        them, MibS casts the solver to that solver's interface to set
+        options such as its log level, time limit and number of threads. A
+        solver of another kind gets none of these, so set them when
+        creating it. **/
+    virtual OsiSolverInterface *createFeasCheckSolver();
   
     /** Get solution information **/
     CoinPackedVector * getSolution();
