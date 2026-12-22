@@ -212,6 +212,10 @@ MibSSolution::print(std::ostream& os) const
       os << "Number of Hypercube Intersection Cuts Generated: "
          << localModel_->counterHypercubeIC_ << std::endl;
    }
+   if (localModel_->counterDiscardedIC_){
+      os << "Number of Intersection Cuts Discarded (Numerically Unsafe): "
+         << localModel_->counterDiscardedIC_ << std::endl;
+   }
    if (useGeneralizedNoGoodCut){
       os << "Number of Generalized No Good Cuts Generated: "
          << localModel_->counterGeneralizedNoGood_ << std::endl;

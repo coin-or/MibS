@@ -320,7 +320,7 @@ MibSBilevel::createBilevel(CoinPackedVector* sol,
          (!isContainedInLinkingPool_ &&
 	  ((branchPar == MibSBranchingStrategyLinking && isIntegral_ &&
             isLinkVarsFixed_) ||
-	   (branchPar == MibSBranchingStrategyFractional && isIntegral_) ||
+	   (branchPar != MibSBranchingStrategyLinking && isIntegral_) ||
 	   (solveSecondLevelEveryIteration) ||
 	   (solveSecondLevelEveryIterationRoot &&
             model_->activeNode_->getDepth() == 0) ||
@@ -367,8 +367,6 @@ MibSBilevel::checkBilevelFeasibility(bool isRoot)
 		    (MibSParams::whichCutsLL));
     std::string feasCheckSolver(model_->MibSPar_->entry
 				(MibSParams::feasCheckSolver));
-    MibSBranchingStrategy branchPar = static_cast<MibSBranchingStrategy>
-	(model_->MibSPar_->entry(MibSParams::branchStrategy));
     int computeBestUBWhenXVarsInt(model_->MibSPar_->entry
 			      (MibSParams::computeBestUBWhenXVarsInt));
     int computeBestUBWhenLVarsInt(model_->MibSPar_->entry
@@ -759,9 +757,13 @@ MibSBilevel::checkBilevelFeasibility(bool isRoot)
 	
 	if(!shouldPrune_){	
 	    //step 18
+	    // With all linking variables fixed and an integral solution,
+	    // there is nothing to branch on (MibSModel::
+	    // findBranchingCandidates()), so the upper-bound problem is
+	    // solved and the node pruned (step 23), whatever the parameters,
+	    // unless a cut separates the solution first.
 	    if((tagInSeenLinkingPool_ != MibSLinkingPoolTagUBIsSolved) &&
-	       (((branchPar == MibSBranchingStrategyLinking) &&
-		 (isIntegral_) && (isLinkVarsFixed_)) ||
+	       (((isIntegral_) && (isLinkVarsFixed_)) ||
 		((computeBestUBWhenXVarsInt == PARAM_ON) && (isUpperIntegral_)) ||
 		((computeBestUBWhenLVarsInt == PARAM_ON)  && (isLinkVarsIntegral_)) ||
 		((computeBestUBWhenLVarsFixed == PARAM_ON) && (isLinkVarsFixed_)))){

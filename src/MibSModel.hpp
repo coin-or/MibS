@@ -198,6 +198,9 @@ private:
     /** Number of Hypercube Intersection cuts generated **/
     int counterHypercubeIC_;
 
+    /** Number of intersection cuts discarded as numerically unsafe **/
+    int counterDiscardedIC_;
+
     /** Number of Generalized No Good cuts generated **/
     int counterGeneralizedNoGood_;
 
@@ -805,6 +808,14 @@ public:
 
     /** Check if a lower-level solution satisfies upper-level constraints **/
     bool checkUpperFeasibility(double * solution);
+
+    /** Mark the integer variables that may be branched on at the LP
+        solution solution (candidate[i] is true), as MibS_branchStrategy
+        says, and return how many there are. If no integer variable is
+        fractional, the candidates are the linking variables that are not
+        fixed, whatever the strategy: branching on one of them is then the
+        only way, besides a cut, to move away from this solution. **/
+    int findBranchingCandidates(const double *solution, bool *candidate);
   
     /** Get solution information **/
     CoinPackedVector * getSolution();

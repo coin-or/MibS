@@ -757,35 +757,28 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
 				"intersectionCuts", "MibSCutGenerator");
 	    }
 
-	    numCuts += addCut(conPool, cutLb, cutUb, indexList, valsList,
-			      allowRemoveCut);
-
-	    if(numCuts == 0){
-		MibSBranchingStrategy branchPar = static_cast<MibSBranchingStrategy>
-		    (localModel_->MibSPar_->entry(MibSParams::branchStrategy));
-		if(branchPar == MibSBranchingStrategyFractional){
-		    double scaleConFactor = localModel_->BlisPar()->entry
-			(BlisParams::scaleConFactor);
-		    double maxElem = 0.0;
-		    double minElem = ALPS_DBL_MAX;
-		    double scaleFactor;
-		    for(i = 0; i < (int) valsList.size(); i++){
-			if(fabs(valsList[i]) > maxElem){
-			    maxElem = fabs(valsList[i]);
-			}
-			if(fabs(valsList[i]) < minElem){
-			    minElem = fabs(valsList[i]);
-			}
-			if(minElem != 0.0){
-			    scaleFactor = maxElem/minElem;
-			}
-			if(scaleFactor > scaleConFactor){
-			    std::cout << "scaleFactor = " << scaleFactor << std::endl;
-			    throw CoinError("Bad scaling", "intersectionCuts",
-					    "MibSCutGenerator");
-			}
-		    }
-		}
+	    // Discard a cut that is numerically unsafe. In exact arithmetic
+	    // the current solution violates an intersection cut by exactly
+	    // one, but a cut computed from a tableau that contains earlier
+	    // intersection cuts can have coefficients that grow geometrically
+	    // from one pass to the next (they double at every pass at a node
+	    // of IBLP-DEN2's milp_5_10_50_2310_5k). Such a cut ends up
+	    // cutting off nothing in floating point and is generated again at
+	    // every pass, so the node is never finished. Without a cut, the
+	    // node is branched on instead, on a linking variable if the
+	    // solution is integral.
+	    double maxElem(0.0), minElem(ALPS_DBL_MAX), activity(0.0);
+	    for(i = 0; i < (int) valsList.size(); i++){
+		maxElem = CoinMax(maxElem, fabs(valsList[i]));
+		minElem = CoinMin(minElem, fabs(valsList[i]));
+		activity += valsList[i] * sol[indexList[i]];
+	    }
+	    if((maxElem > MIBS_IC_MAX_DYNAMISM * minElem) ||
+	       (activity - cutUb < MIBS_IC_MIN_REL_VIOLATION * maxElem)){
+		localModel_->counterDiscardedIC_++;
+	    }else{
+		numCuts += addCut(conPool, cutLb, cutUb, indexList, valsList,
+				  allowRemoveCut);
 	    }
 
 	    
@@ -6101,9 +6094,9 @@ MibSCutGenerator::bendersInterdictionMultipleCuts(BcpsConstraintPool &conPool)
 
   bool allowRemoveCut(localModel_->MibSPar_->entry(MibSParams::allowRemoveCut));
 
-  //when the branching strategy is fractional and the optimal
+  //when the branching strategy is fractional (or lower) and the optimal
   //solution of relaxation is integer, we are forced to generate cut.
-  if(branchPar != MibSBranchingStrategyFractional){
+  if(branchPar == MibSBranchingStrategyLinking){
       if (localModel_->boundingPass_ > 1){
 	  return 0;
       }

@@ -178,6 +178,8 @@ MibSTreeNode::process(bool isRoot, bool rampUp)
 
     double tailOffTol = BlisPar->entry(BlisParams::tailOff);
 
+    double timeLimit = model->AlpsPar()->entry(AlpsParams::timeLimit);
+
     MibSBranchingStrategy branchPar = static_cast<MibSBranchingStrategy>
 	(mibsModel->MibSPar_->entry(MibSParams::branchStrategy));
 
@@ -392,11 +394,19 @@ MibSTreeNode::process(bool isRoot, bool rampUp)
           if ((depth_ == 0 || 
                (branchPar == MibSBranchingStrategyLinking &&
                 bS->isLinkVarsFixed_) ||
-               branchPar == MibSBranchingStrategyFractional)
+               branchPar != MibSBranchingStrategyLinking)
               && bS->isIntegral_){
 	      tailOffTol = -1;
 	  } else{
 	      tailOffTol = BlisPar->entry(BlisParams::tailOff);
+	  }
+
+	  // The time limit is otherwise checked only when a subproblem is
+	  // solved, and a pass can generate cuts without solving any
+	  // (hypercube cuts for a linking solution already in the pool).
+	  if ((!ipSol) && !mibsModel->isTimeLimitReached() &&
+	      knowledgeBroker_->subTreeTimer().getTime() >= timeLimit){
+	      mibsModel->setTimeLimitReached();
 	  }
 
 	  if((!ipSol) && (bS->shouldPrune_)){
