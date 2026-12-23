@@ -46,12 +46,12 @@
 #include "OsiCbcSolverInterface.hpp"
 
 #include "MibSModel.hpp"
-#ifdef MIBS_HAS_SYMPHONY
+#ifdef COIN_HAS_SYMPHONY
 #include "symphony.h"
 #include "SymConfig.h"
 #include "OsiSymSolverInterface.hpp"
 #endif
-#ifdef MIBS_HAS_CPLEX
+#ifdef COIN_HAS_CPLEX
 #include "cplex.h"
 #include "OsiCpxSolverInterface.hpp"
 #endif
@@ -2501,6 +2501,35 @@ MibSModel::findBranchingCandidates(const double *solution, bool *candidate)
        }
     }
     return numCands;
+}
+
+//#############################################################################
+OsiSolverInterface *
+MibSModel::createFeasCheckSolver()
+{
+    std::string feasCheckSolver(MibSPar_->entry(MibSParams::feasCheckSolver));
+
+    if (feasCheckSolver == "Cbc"){
+	return new OsiCbcSolverInterface();
+    }else if (feasCheckSolver == "SYMPHONY"){
+#ifdef COIN_HAS_SYMPHONY
+	return new OsiSymSolverInterface();
+#else
+	throw CoinError("SYMPHONY chosen as solver, but it has not been enabled",
+			"createFeasCheckSolver", "MibSModel");
+#endif
+    }else if (feasCheckSolver == "CPLEX"){
+#ifdef COIN_HAS_CPLEX
+	return new OsiCpxSolverInterface();
+#else
+	throw CoinError("CPLEX chosen as solver, but it has not been enabled",
+			"createFeasCheckSolver", "MibSModel");
+#endif
+    }
+    throw CoinError("Unknown solver chosen (MibS_feasCheckSolver is " +
+		    feasCheckSolver + "; override createFeasCheckSolver() "
+		    "in a class derived from MibSModel to use another solver)",
+		    "createFeasCheckSolver", "MibSModel");
 }
 
 //#############################################################################
