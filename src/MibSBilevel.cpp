@@ -1434,8 +1434,10 @@ void
 
 // #############################################################################
 // WIP: not called yet. The bound checks below count the current solution
-// twice (currColLb/currColUb are already shifted by sol) and assume lower
-// bounds of 0. Fix both before using this with general integer variables.
+// twice (currColLb/currColUb are already shifted by sol), index
+// currColLb/currColUb by position in w rather than by w->idx[i], and
+// assume lower bounds of 0. Fix all three before using this with general
+// integer variables.
 int MibSBilevel::checkImprovingDirections(const double *sol)
 {
 	// std::cout << "Curr sol: \n";
