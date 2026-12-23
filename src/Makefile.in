@@ -402,11 +402,11 @@ DEFAULT_INCLUDES = -I. -I`$(CYGPATH_W) $(srcdir)`
 ########################################################################
 
 # Here list all the header files that are required by a user of the library,
-# and that therefore should be installed in 'install/coin'
+# and that therefore should be installed in 'install/coin'. MibSConfig.hpp
+# is not listed: install-exec-local installs config_mibs.h in its place.
 includecoindir = $(includedir)/coin
 includecoin_HEADERS = \
 	MibSBilevel.hpp \
-	MibSConfig.hpp \
 	MibSParams.hpp \
 	MibSBranchObjectInt.hpp \
 	MibSConstants.hpp \
@@ -810,10 +810,10 @@ uninstall-am: uninstall-binPROGRAMS uninstall-includecoinHEADERS \
 #############################################################################
 
 install-exec-local:
-	$(install_sh_DATA) config_mibs.h $(DESTDIR)$(includecoindir)/MibsConfig.h
+	$(install_sh_DATA) config_mibs.h $(DESTDIR)$(includecoindir)/MibSConfig.hpp
 
 uninstall-local:
-	rm -f $(DESTDIR)$(includecoindir)/MibSConfig.h
+	rm -f $(DESTDIR)$(includecoindir)/MibSConfig.hpp
 # Tell versions [3.59,3.63) of GNU make to not export all variables.
 # Otherwise a system limit (for SysV at least) may be exceeded.
 .NOEXPORT:
