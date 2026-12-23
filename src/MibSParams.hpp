@@ -64,6 +64,7 @@ class MibSParams : public AlpsParameterSet {
      useObjCutHeuristic,
      useWSHeuristic,
      useGreedyHeuristic,
+     heuristicNodeLim,
      useIntegerNoGoodCut,
      useNoGoodCut,
      useGeneralizedNoGoodCut,

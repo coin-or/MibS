@@ -151,6 +151,8 @@ MibSHeuristic::lowerObjHeuristic()
 
   double timeLimit(model->AlpsPar()->entry(AlpsParams::timeLimit));
 
+  int nodeLimit(model->MibSPar_->entry(MibSParams::heuristicNodeLim));
+
   int useLinkingSolutionPool(model->MibSPar_->entry
 			     (MibSParams::useLinkingSolutionPool));
 
@@ -243,12 +245,15 @@ MibSHeuristic::lowerObjHeuristic()
   if (feasCheckSolver == "Cbc"){
     dynamic_cast<OsiCbcSolverInterface *>
       (hSolver)->getModelPtr()->messageHandler()->setLogLevel(0);
+    dynamic_cast<OsiCbcSolverInterface *>
+      (hSolver)->getModelPtr()->setMaximumNodes(nodeLimit);
   }else if (feasCheckSolver == "SYMPHONY"){
 #if COIN_HAS_SYMPHONY
     sym_environment *env = dynamic_cast<OsiSymSolverInterface *>
 	  (hSolver)->getSymphonyEnvironment();
 	//Always uncomment for debugging!!
 	sym_set_dbl_param(env, "time_limit", remainingTime);
+	sym_set_int_param(env, "node_limit", nodeLimit);
 	sym_set_int_param(env, "do_primal_heuristic", FALSE);
 	sym_set_int_param(env, "verbosity", -2);
 	sym_set_int_param(env, "prep_level", -1);
@@ -283,6 +288,7 @@ MibSHeuristic::lowerObjHeuristic()
     assert(cpxEnv);
     CPXsetintparam(cpxEnv, CPX_PARAM_SCRIND, CPX_OFF);
     CPXsetintparam(cpxEnv, CPX_PARAM_THREADS, maxThreadsLL);
+    CPXsetintparam(cpxEnv, CPX_PARAM_NODELIM, nodeLimit);
 #endif
   }
 
@@ -517,6 +523,8 @@ MibSHeuristic::objCutHeuristic()
 
   double timeLimit(model->AlpsPar()->entry(AlpsParams::timeLimit));
 
+  int nodeLimit(model->MibSPar_->entry(MibSParams::heuristicNodeLim));
+
   int useLinkingSolutionPool(model->MibSPar_->entry
 			     (MibSParams::useLinkingSolutionPool));
 
@@ -722,12 +730,15 @@ MibSHeuristic::objCutHeuristic()
   if (feasCheckSolver == "Cbc"){
         dynamic_cast<OsiCbcSolverInterface *>
 	  (hSolver)->getModelPtr()->messageHandler()->setLogLevel(0);
+        dynamic_cast<OsiCbcSolverInterface *>
+          (hSolver)->getModelPtr()->setMaximumNodes(nodeLimit);
   }else if (feasCheckSolver == "SYMPHONY"){
 #if COIN_HAS_SYMPHONY
         sym_environment *env = dynamic_cast<OsiSymSolverInterface *>
 	  (hSolver)->getSymphonyEnvironment();
 	//Always uncomment for debugging!!
 	sym_set_dbl_param(env, "time_limit", remainingTime);
+	sym_set_int_param(env, "node_limit", nodeLimit);
 	sym_set_int_param(env, "do_primal_heuristic", FALSE);
 	sym_set_int_param(env, "verbosity", -2);
 	sym_set_int_param(env, "prep_level", -1);
@@ -762,6 +773,7 @@ MibSHeuristic::objCutHeuristic()
 	assert(cpxEnv);
 	CPXsetintparam(cpxEnv, CPX_PARAM_SCRIND, CPX_OFF);
 	CPXsetintparam(cpxEnv, CPX_PARAM_THREADS, maxThreadsLL);
+	CPXsetintparam(cpxEnv, CPX_PARAM_NODELIM, nodeLimit);
 #endif
   }
 
@@ -1761,6 +1773,8 @@ MibSHeuristic::solveSubproblem(double beta, bool &foundSolution)
 
   double timeLimit(model->AlpsPar()->entry(AlpsParams::timeLimit));
 
+  int nodeLimit(model->MibSPar_->entry(MibSParams::heuristicNodeLim));
+
   OsiSolverInterface * sSolver = 0;
 
   foundSolution = true;
@@ -1839,12 +1853,15 @@ MibSHeuristic::solveSubproblem(double beta, bool &foundSolution)
   if (feasCheckSolver == "Cbc"){
         dynamic_cast<OsiCbcSolverInterface *>
 	  (sSolver)->getModelPtr()->messageHandler()->setLogLevel(0);
+        dynamic_cast<OsiCbcSolverInterface *>
+          (sSolver)->getModelPtr()->setMaximumNodes(nodeLimit);
   }else if (feasCheckSolver == "SYMPHONY"){
 #if COIN_HAS_SYMPHONY
         sym_environment *env = dynamic_cast<OsiSymSolverInterface *>
 	  (sSolver)->getSymphonyEnvironment();
 	//Always uncomment for debugging!!
 	sym_set_dbl_param(env, "time_limit", remainingTime);
+	sym_set_int_param(env, "node_limit", nodeLimit);
 	sym_set_int_param(env, "do_primal_heuristic", FALSE);
 	sym_set_int_param(env, "verbosity", -2);
 	sym_set_int_param(env, "prep_level", -1);
@@ -1879,6 +1896,7 @@ MibSHeuristic::solveSubproblem(double beta, bool &foundSolution)
     assert(cpxEnv);
     CPXsetintparam(cpxEnv, CPX_PARAM_SCRIND, CPX_OFF);
     CPXsetintparam(cpxEnv, CPX_PARAM_THREADS, maxThreadsLL);
+    CPXsetintparam(cpxEnv, CPX_PARAM_NODELIM, nodeLimit);
 #endif
   }
 
