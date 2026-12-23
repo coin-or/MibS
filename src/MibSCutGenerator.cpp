@@ -7217,12 +7217,11 @@ bool MibSCutGenerator::findImprovingDirectionLocalSearch(
 
   // We need Column Ordered G2
   if (!G2ColOrd_){
-    CoinPackedMatrix *G2 = localModel_->getG2Matrix();
-    G2ColOrd_ = new CoinPackedMatrix();
-    if (!G2->isColOrdered()){
-      G2ColOrd_->reverseOrderedCopyOf(*G2);
-    } else {
-      G2ColOrd_ = G2;
+    // Always a copy, so that the destructor can delete it: G2 itself
+    // belongs to the model.
+    G2ColOrd_ = new CoinPackedMatrix(*localModel_->getG2Matrix());
+    if (!G2ColOrd_->isColOrdered()){
+      G2ColOrd_->reverseOrdering();
     }
   }
 
