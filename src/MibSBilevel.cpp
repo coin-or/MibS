@@ -1433,6 +1433,11 @@ void
 }
 
 // #############################################################################
+// WIP: not called yet. The bound checks below count the current solution
+// twice (currColLb/currColUb are already shifted by sol), index
+// currColLb/currColUb by position in w rather than by w->idx[i], and
+// assume lower bounds of 0. Fix all three before using this with general
+// integer variables.
 int MibSBilevel::checkImprovingDirections(const double *sol)
 {
 	// std::cout << "Curr sol: \n";
@@ -1495,15 +1500,15 @@ int MibSBilevel::checkImprovingDirections(const double *sol)
 	// MibSCutGenerator is registered in BLIS, but there should be a better way
 	// MibSCutGenerator *cg = dynamic_cast<MibSCutGenerator>(model_->cutGenerators(0));
 	CoinPackedMatrix *G2 = model_->getG2Matrix();
-	CoinPackedMatrix *G2colOrd = new CoinPackedMatrix();
+	// Column-ordered view of G2. G2 belongs to the model, so only the copy
+	// made here may be freed, and the local object does that on return.
+	const CoinPackedMatrix *G2colOrd = G2;
+	CoinPackedMatrix G2copy;
 
 	if (!G2->isColOrdered())
 	{
-		G2colOrd->reverseOrderedCopyOf(*G2);
-	}
-	else
-	{
-		G2colOrd = G2;
+		G2copy.reverseOrderedCopyOf(*G2);
+		G2colOrd = &G2copy;
 	}
 	
 	CoinPackedMatrix *A2G2 = model_->getLowerConstCoefMatrix(); // A2G2
@@ -1605,7 +1610,6 @@ int MibSBilevel::checkImprovingDirections(const double *sol)
 	delete[] rhs;
 	delete[] currColLb;
 	delete[] currColUb;
-	delete G2colOrd;
 
 	return feasIDindex;
 }

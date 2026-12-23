@@ -7040,6 +7040,9 @@ void MibSCutGenerator::generateNeighbors(int k, double *wLb, double *wUb, double
               }
 
               // Is this feasible? 
+              // Reset the flag first: each direction of this variable
+              // must be judged on its own
+              frame.isFeasible = true;
               for (i = 0; i < lRows; i++){
                 if (G2w[i] - rhs[i] > zerotol){
                   frame.isFeasible = false;
@@ -7214,12 +7217,11 @@ bool MibSCutGenerator::findImprovingDirectionLocalSearch(
 
   // We need Column Ordered G2
   if (!G2ColOrd_){
-    CoinPackedMatrix *G2 = localModel_->getG2Matrix();
-    G2ColOrd_ = new CoinPackedMatrix();
-    if (!G2->isColOrdered()){
-      G2ColOrd_->reverseOrderedCopyOf(*G2);
-    } else {
-      G2ColOrd_ = G2;
+    // Always a copy, so that the destructor can delete it: G2 itself
+    // belongs to the model.
+    G2ColOrd_ = new CoinPackedMatrix(*localModel_->getG2Matrix());
+    if (!G2ColOrd_->isColOrdered()){
+      G2ColOrd_->reverseOrdering();
     }
   }
 
