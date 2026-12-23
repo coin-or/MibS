@@ -2,6 +2,14 @@
 build*
 acinclude.m4*
 autom4te.cache*
-*.xlsx
+
+*.DS_Store
+.DS_Store
+
+*.out
+*.err
+*.pyc
 *.csv
+*.pdf
+*.xlsx
 *.png

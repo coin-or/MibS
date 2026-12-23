@@ -74,6 +74,12 @@ class MibSParams : public AlpsParameterSet {
      ISICGenStrategy,
      bilevelFreeSetTypeISIC,
      useImprovingDirectionIC,
+     //  feb233
+     improvingDirectionType,
+     maxNeighborhoodSize,
+     maxFeasImprovingDirections,
+     useLocalSearchDepthLb,
+     useLocalSearchDepthUb,
      IDICGenStrategy,
      useHypercubeIC,
      useTenderIC,
@@ -89,6 +95,10 @@ class MibSParams : public AlpsParameterSet {
      computeBestUBWhenLVarsInt,
      computeBestUBWhenLVarsFixed,
      useLinkingSolutionPool,
+     //  feb223
+     useImprovingDirectionOracle,
+     useImprovingDirectionPool,
+     maxImprovingDirectionPoolSize,
      newPureIntCutDepthLb,
      newPureIntCutDepthUb,
      boundCutOptimalType,

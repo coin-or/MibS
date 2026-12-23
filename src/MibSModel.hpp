@@ -399,11 +399,20 @@ private:
 
     std::map<std::vector<double>, LINKING_SOLUTION> seenLinkingSolutions;
     //std::map<std::vector<double>, LINKING_SOLUTION>::iterator it;
+
+    std::vector<IMPROVING_DIRECTION> seenImprovingDirections;
+
+    bool isImprovingDirectionProblemSolved = false;
+    bool improvingDirectionFound = false;
+    bool isBilevelAlreadyCreated = false;
+    bool isCutGenerationDone = false;
     
 public:
 
     MibSModel();
     ~MibSModel();
+
+    ID_STATISTICS cutStats;
 
     enum colSign {
        colSignPositive,
@@ -802,6 +811,10 @@ public:
     double lowerObjectiveBound();
 
     double interdictionBound();
+
+    // feb223
+    /** Print Statistic even when ALPS does not find a solution **/
+    void printStatistics();
 
 private:
 

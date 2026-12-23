@@ -226,6 +226,9 @@ MibSModel::initialize()
   //bindingMethod_ = "BASIS"; //FIXME: should make this a parameter
   MibSPar_ = new MibSParams;
   //maxAuxCols_ = 0; //FIXME: should make this a parameter
+  
+//   Initialize cutStats
+   memset(&cutStats, 0, sizeof(cutStats));
 }
 
 //#############################################################################
@@ -1105,7 +1108,7 @@ MibSModel::loadProblemData(const CoinPackedMatrix& matrix,
    int problemType(MibSPar_->entry(MibSParams::bilevelProblemType));
 
    int i(0), j(0), k(0), start(0), end(0), beg(0);
-   
+
    bool matType = matrix.isColOrdered(); // YX: check input matrix orientation
    int inputNumRows = matrix.getNumRows(); // YX: to diff from #eqConstrs
    int numCols = matrix.getNumCols();
@@ -1120,7 +1123,7 @@ MibSModel::loadProblemData(const CoinPackedMatrix& matrix,
    CoinPackedMatrix rowMatrix;
    CoinPackedMatrix *newMatrix = NULL;
    CoinPackedMatrix *matrix1 = NULL; // YX: w/ appended equality constrs
-   
+
    // YX: note that MibS defaults to using a column matrix.
    if(!matType){
       throw CoinError("Expect a column-oriented matrix. Try matrix.reverseOrdering() before loading the matrix.", 
@@ -2357,6 +2360,7 @@ MibSModel::userFeasibleSolution(const double * solution, bool &userFeasible)
   int i(0), index(0);
   double upperObj(0.0);
   bool isHeurSolution(true);
+  bool acceptedByOracle(false);
   int * upperColInd = getUpperColInd();
   int * lowerColInd = getLowerColInd();
   double * lpSolution = new double[getNumCols()];
@@ -2383,7 +2387,32 @@ MibSModel::userFeasibleSolution(const double * solution, bool &userFeasible)
   if(0)
     solver()->writeLp("userfeasible");
 
-  solType = createBilevel(sol);
+   // if (!isBilevelAlreadyCreated || true){
+      solType = createBilevel(sol);
+      // isBilevelAlreadyCreated = true;
+   // }
+   
+   if (MibSPar_->entry(MibSParams::useImprovingDirectionOracle)){
+      if (isCutGenerationDone && 
+          isImprovingDirectionProblemSolved &&
+          !improvingDirectionFound && 
+          bS_->isIntegral_){
+         std::cout << "++++ Bilevel Feasible Solution!\n";
+         acceptedByOracle = true;
+         bS_->shouldPrune_ = true;
+         bS_->isLowerSolved_ = true;
+         bS_->isProvenOptimal_ = true;
+         solType = MibSHeurSol;
+         isHeurSolution = true;
+      } else {
+         bS_->shouldPrune_ = false;
+         bS_->isLowerSolved_ = false;
+         bS_->isProvenOptimal_ = false;
+         solType = MibSNoSol;
+         assert(!isCutGenerationDone || improvingDirectionFound || !bS_->isIntegral_);
+      }
+   }
+   
 
   if(solType != MibSNoSol){
       for(i = 0; i < upperDim_; i++){
@@ -2412,7 +2441,11 @@ MibSModel::userFeasibleSolution(const double * solution, bool &userFeasible)
 				this);
   }
   else if(solType == MibSHeurSol){
-      if(!bS_->isUBSolved_){
+      // A point accepted by the improving direction oracle is the
+      // solution of the relaxation, which satisfies the upper-level
+      // constraints. Any other heuristic solution combines the upper-level
+      // part with a lower-level solution found separately, which may not.
+      if(!bS_->isUBSolved_ && !acceptedByOracle){
 	  isHeurSolution = checkUpperFeasibility(lpSolution);
       }
       if(isHeurSolution == true){
@@ -4050,13 +4083,82 @@ MibSModel::adjustParameters()
        }
     }
     if (MibSPar_->entry(MibSParams::useImprovingDirectionIC) == PARAM_ON){
-       defaultCutIsOn = true;
+	   defaultCutIsOn = true;
        if (MibSPar_->entry(MibSParams::IDICGenStrategy) ==
            MibSIDICGenStrategyNotSet){
           MibSPar()->setEntry(MibSParams::IDICGenStrategy,
                               MibSIDICGenStrategyAlways);
        }
+      paramValue = MibSPar_->entry(MibSParams::improvingDirectionType);
+
+      // Param: "MibS_maxNeighborhoodSize"
+      if (MibSPar_->entry(MibSParams::maxNeighborhoodSize) > lowerDim_){
+         MibSPar()->setEntry(MibSParams::maxNeighborhoodSize,
+                     lowerDim_);
+      }
+
+      if (paramValue == MibSImprovingDirectionTypeLocalSearch){
+         if (MibSPar_->entry(MibSParams::maxNeighborhoodSize) < 1){
+            // Param not set or invalid.
+            // Set a default value
+            MibSPar()->setEntry(MibSParams::maxNeighborhoodSize,
+                        (3 < lowerDim_ ? 3 : lowerDim_));
+         } 
+         // Param: "MibS_maxFeasImprovingDirections"
+         if (MibSPar_->entry(MibSParams::maxFeasImprovingDirections) < 1){
+            // Param not set or invalid.
+            // Set a default value
+            MibSPar()->setEntry(MibSParams::maxFeasImprovingDirections, 10);
+         }
+
+         // Param: "MibS_useLocalSearchDepthLb/Ub"
+         if ((MibSPar_->entry(MibSParams::useLocalSearchDepthLb) > 0 &&
+              MibSPar_->entry(MibSParams::useLocalSearchDepthUb) > 0) &&
+              MibSPar_->entry(MibSParams::useLocalSearchDepthLb) > 
+              MibSPar_->entry(MibSParams::useLocalSearchDepthUb)){
+            // Param not set or invalid.
+            // Disable lb/ub
+            MibSPar()->setEntry(MibSParams::useLocalSearchDepthLb, -1);
+            MibSPar()->setEntry(MibSParams::useLocalSearchDepthUb, -1);
+         }
+
+         std::cout << "Local Search Depth Lb: " << MibSPar_->entry(MibSParams::useLocalSearchDepthLb) << std::endl;
+         std::cout << "Local Search Depth Ub: " << MibSPar_->entry(MibSParams::useLocalSearchDepthUb) << std::endl;
+      } else 
+      if (paramValue == MibSImprovingDirectionTypeNotSet){
+         std::cout << "Improving direction type not set. Turning Opt Solution on." << std::endl;
+         MibSPar()->setEntry(MibSParams::improvingDirectionType,
+                        MibSImprovingDirectionTypeOptSol);
+      }
     }
+   
+   // Setting "useImprovingDirectionOracle" parameter
+   if (MibSPar_->entry(MibSParams::useImprovingDirectionOracle) == PARAM_ON || 
+       MibSPar_->entry(MibSParams::useImprovingDirectionOracle) == PARAM_NOTSET){
+      if (MibSPar_->entry(MibSParams::useImprovingDirectionIC) == PARAM_OFF){
+         std::cout << "Improving direction Oracle can be used only when IDICs are on." << std::endl;
+         MibSPar()->setEntry(MibSParams::useImprovingDirectionOracle,
+                        PARAM_OFF);
+      }
+   }
+
+    // Setting "useImprovingDirectionPool" parameter
+   if (MibSPar_->entry(MibSParams::useImprovingDirectionIC) == PARAM_OFF ||
+      MibSPar_->entry(MibSParams::useImprovingDirectionIC) == PARAM_NOTSET){
+      MibSPar()->setEntry(MibSParams::useImprovingDirectionPool, PARAM_OFF);
+   } else if (MibSPar_->entry(MibSParams::useImprovingDirectionPool) == PARAM_ON) {
+      // Setting "maxImprovingDirectionPoolSize" parameter
+      paramValue = MibSPar_->entry(MibSParams::maxImprovingDirectionPoolSize);
+      if (paramValue < 1){
+         // Param not set or invalid.
+         // Set a default value
+         paramValue = 200;
+         MibSPar()->setEntry(MibSParams::maxImprovingDirectionPoolSize, paramValue);
+      }
+      // Preallocate enough space for seenImprovingDirections
+      seenImprovingDirections.reserve(paramValue + 
+               MibSPar_->entry(MibSParams::maxFeasImprovingDirections) + 5);
+   }
 
     //Param: "MibS_useImprovingSolutionIC" 
     if ((turnOffDefaultCuts == true) &&
@@ -4181,6 +4283,7 @@ MibSModel::printProblemInfo(){
               << "Number of UL Rows: " << upperRowNum_<<std::endl
               << "Number of LL Rows: " << lowerRowNum_<<std::endl;
     
+    int paramValue;
     
     if (isInterdict_ == true){
        std::cout << "This instance is an interdiction problem." << std::endl;
@@ -4348,7 +4451,7 @@ MibSModel::printProblemInfo(){
           std::cout << "ISICs will be used to separate all solutions."
                     << std::endl;
           break;
-       }
+       }              
     }
 
     if (MibSPar_->entry(MibSParams::useImprovingDirectionIC) == PARAM_ON){
@@ -4382,11 +4485,28 @@ MibSModel::printProblemInfo(){
        }
     }
 
+   paramValue = MibSPar_->entry(MibSParams::improvingDirectionType);
+
+   // Param: "MibS_ImprovingDirectionType" 
+	if (MibSPar_->entry(MibSParams::useImprovingDirectionIC) == PARAM_ON){
+      if (paramValue == MibSImprovingDirectionTypeLocalSearch){
+      std::cout << "Improving direction Local Search is on." << std::endl;
+      } else 
+      if (paramValue == MibSImprovingDirectionTypeOptSol){
+      std::cout << "Improving direction Opt Solution is on." << std::endl;
+      } 
+	}
+
     if (MibSPar_->entry(MibSParams::useHypercubeIC) == PARAM_ON){
        std::cout << "Hypercube intersection cut generator is on."
-                 << std::endl;
+                    << std::endl;
     }
 
+    if (MibSPar_->entry(MibSParams::useImprovingDirectionOracle) ==
+         PARAM_ON){
+         std::cout << "Improving Direction Oracle will be used." << std::endl;
+      }
+    
     if (MibSPar_->entry(MibSParams::solveSecondLevelEveryIteration) ==
         PARAM_OFF &&
         MibSPar_->entry(MibSParams::solveSecondLevelWhenXYVarsInt) ==
@@ -4465,9 +4585,55 @@ MibSModel::printProblemInfo(){
        std::cout << "Linking solution pool will not be used." << std::endl;
     }
 
-    std::cout << std::endl;
+    // Setting "useImprovingDirectionPool" parameter
+    if (MibSPar_->entry(MibSParams::useImprovingDirectionIC) == PARAM_OFF ||
+        MibSPar_->entry(MibSParams::useImprovingDirectionIC) == PARAM_NOTSET){
+       MibSPar()->setEntry(MibSParams::useImprovingDirectionPool, PARAM_OFF);
+    } else {
+      // Setting "maxImprovingDirectionPoolSize" parameter
+      paramValue = MibSPar_->entry(MibSParams::maxImprovingDirectionPoolSize);
+      if (paramValue < 1){
+         // Param not set or invalid.
+         // Set a default value
+         paramValue = 200;
+         MibSPar()->setEntry(MibSParams::maxImprovingDirectionPoolSize, paramValue);
+      }
+      // Preallocate enough space for seenImprovingDirections
+      seenImprovingDirections.reserve(paramValue + 
+               MibSPar_->entry(MibSParams::maxFeasImprovingDirections) + 5);
+    }
 
+       if(MibSPar_->entry(MibSParams::useImprovingDirectionPool) == PARAM_ON){
+          std::cout << "Improving direction pool will be used." << std::endl;
+       }
+       else{
+          std::cout << "Improving direction pool will not be used." << std::endl;
+	}
+
+    std::cout << std::endl;
     //if (MibSPar_->entry(MibSParams::printParameters)){
     //   writeParameters(std::cout);
     //}
+}
+
+void MibSModel::printStatistics(){
+   // The numbers and times of (VF) and (UB) solves are printed with the
+   // solution (MibSSolution::print)
+   if (MibSPar_->entry(MibSParams::useImprovingDirectionIC) == PARAM_ON) {
+      std::cout 
+      << "================================================" << std::endl
+      << "Improving direction integer calls " << cutStats.intCallSuccess 
+      << " successful out of " << cutStats.intCalls  << std::endl
+      << "Improving direction fractional calls " << cutStats.fracCallSuccess 
+      << " successful out of " << cutStats.fracCalls  << std::endl
+      << "Improving direction Local Search " << cutStats.localSearchSuccess  
+      << " successful out of " << cutStats.localSearchCalls << std::endl
+      << "Improving direction MILP " << cutStats.MILPSuccess  
+      << " successful out of " << cutStats.MILPCalls << std::endl
+      << "Local Search CPU time spent: " << cutStats.cpuLocalSearch << std::endl
+      << "MILP CPU time spent: " << cutStats.cpuMILP << std::endl
+      << "Interesection found " << cutStats.intersectionSuccess << " times out of " 
+      << cutStats.MILPSuccess + cutStats.localSearchSuccess << std::endl
+      << "================================================" << std::endl;
+   }
 }

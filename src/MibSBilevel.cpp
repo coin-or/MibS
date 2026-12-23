@@ -235,7 +235,8 @@ MibSBilevel::createBilevel(CoinPackedVector* sol,
   }
 
   //step 7
-  if(!shouldPrune_){
+  if(!shouldPrune_ && 
+  	 !(model_->MibSPar_->entry(MibSParams::useImprovingDirectionOracle))){
      if((tagInSeenLinkingPool_ == MibSLinkingPoolTagLowerIsFeasible ||
           tagInSeenLinkingPool_ == MibSLinkingPoolTagUBIsSolved) ||
          (!isContainedInLinkingPool_ &&
@@ -1432,15 +1433,185 @@ void
 
     }
 }
-	    
+
+// #############################################################################
+// WIP: not called yet. The bound checks below count the current solution
+// twice (currColLb/currColUb are already shifted by sol), index
+// currColLb/currColUb by position in w rather than by w->idx[i], and
+// assume lower bounds of 0. Fix all three before using this with general
+// integer variables.
+int MibSBilevel::checkImprovingDirections(const double *sol)
+{
+	// std::cout << "Curr sol: \n";
+	// for (int j = 0; j < 6; j++){
+	// 	std::cout << sol[j] << " ";
+	// }
+	// std::cout << "\n";
+
+
+	double zerotol(1e-7);
+
+	int i, colIndex, idx;
+
+	int feasIDindex = -1;
+
+	bool isFeasible(true), isLocalOptimal(true);
+
+	OsiSolverInterface *oSolver = model_->solver();
+	double infinity(oSolver->getInfinity());
+
+	int *lColIndices(model_->getLowerColInd());
+
+	// std::cout << lColIndices[0] << " " << lColIndices[1] << "\n";
+
+	int *lRowIndices = model_->getLowerRowInd();
+	int lCols(model_->getLowerDim());
+	int lRows(model_->getLowerRowNum());
+
+	double *rowLb(model_->getOrigRowLb());
+	double *rowUb(model_->getOrigRowUb());
+	char *origRowSense(model_->getOrigRowSense());
+
+	double *origColLb(model_->getOrigColLb());
+	double *origColUb(model_->getOrigColUb());
+
+	double *currColLb = new double[lCols];
+	double *currColUb = new double[lCols];
+	double *llSol = new double[lCols];
+	double *rhsLb = new double[lRows];
+	double *rhsUb = new double[lRows];
+	double *rhs = new double[lRows];
+	double *lhs(new double[lRows]);
+
+	// filling col bounds
+	CoinZeroN(currColLb, lCols);
+	CoinFillN(currColUb, lCols, infinity);
+
+	for (i = 0; i < lCols; i++)
+	{
+		colIndex = lColIndices[i];
+		currColLb[i] = origColLb[colIndex] - sol[colIndex];
+		currColUb[i] = origColUb[colIndex] - sol[colIndex];
+		if (origColUb[colIndex] > (infinity / 10))
+		{
+			currColUb[i] = infinity;
+		}
+	}
+	// G2 and A2G2 may be not available if MibSCutGenerator::getLowerMatrices()
+	// have never been called. I hacked in MibSModel to call that function when
+	// MibSCutGenerator is registered in BLIS, but there should be a better way
+	// MibSCutGenerator *cg = dynamic_cast<MibSCutGenerator>(model_->cutGenerators(0));
+	CoinPackedMatrix *G2 = model_->getG2Matrix();
+	// Column-ordered view of G2. G2 belongs to the model, so only the copy
+	// made here may be freed, and the local object does that on return.
+	const CoinPackedMatrix *G2colOrd = G2;
+	CoinPackedMatrix G2copy;
+
+	if (!G2->isColOrdered())
+	{
+		G2copy.reverseOrderedCopyOf(*G2);
+		G2colOrd = &G2copy;
+	}
 	
+	CoinPackedMatrix *A2G2 = model_->getLowerConstCoefMatrix(); // A2G2
+	double *AGxy = new double[lRows];
+	A2G2->times(sol, AGxy);
+
+	// LL constraints are always 'L'
+	// modify rhs accordingly
+	for (i = 0; i < lRows; i++)
+	{
+		idx = lRowIndices[i];
+		if (origRowSense[idx] == 'G')
+		{
+			rhs[i] = -1 * rowLb[idx] - AGxy[i];
+		}
+		else if (origRowSense[idx] == 'L')
+		{
+			rhs[i] = rowUb[idx] - AGxy[i];
+		}
+		else
+		{
+			assert(0);
+		}
+	}
+
+	for (i = 0; i < lCols; i++)
+	{
+		idx = lColIndices[i];
+		llSol[i] = sol[idx];
+	}
 	
-	    
+	IMPROVING_DIRECTION *w;
+	for (size_t j = 0; j < model_->seenImprovingDirections.size(); j++)
+	{
+		w = &(model_->seenImprovingDirections[j]);
+		// std::cout << "w: ";
+		// std::cout << "---------------\n";
+		// for (int i = 0; i < w.idx.size(); i++){
+		//     std::cout << w.idx[i] << " : " << w.vals[i] << " ";
+		// }
+		// std::cout << "\n";
+		isFeasible = true;
 
+		for (i = 0; i < w->idx.size(); i++)
+		{
+			if (w->vals[i] < -llSol[w->idx[i]])
+			{
+				// std::cout << "is infeasible! delta y < -y \n";
+				isFeasible = false;
+				break;
+			}
+		}
 
+		for (i = 0; i < w->idx.size(); i++)
+		{
+			if ((w->vals[i] + llSol[w->idx[i]] - currColUb[i] > zerotol) ||
+				(w->vals[i] + llSol[w->idx[i]] - currColLb[i] < -zerotol))
+			{
+				// std::cout << "is infeasible! variable bounds \n";
+				isFeasible = false;
+				break;
+			}
+		}
 
+		memset(lhs, 0, lRows * sizeof(double));
 
+		const double *elem = G2colOrd->getElements();
+		const int *indices = G2colOrd->getIndices();
 
+		for (i = w->idx.size() - 1; i >= 0; --i)
+		{
+			const CoinBigIndex last = G2colOrd->getVectorLast(w->idx[i]);
+			for (CoinBigIndex j = G2colOrd->getVectorFirst(w->idx[i]); j < last; ++j)
+				lhs[indices[j]] += w->vals[i] * elem[j];
+		}
 
-    
- 
+		for (i = 0; i < lRows; i++)
+		{
+			if (lhs[i] - rhs[i] > zerotol)
+			{
+				// std::cout << "is infeasible! \n";
+				isFeasible = false;
+				break; // w is infeasible
+			}
+		}
+
+		if (isFeasible){
+			isLocalOptimal = false;
+			feasIDindex = j;
+			break;
+		}
+	}
+
+	delete[] AGxy;
+	delete[] rhsLb;
+	delete[] rhsUb;
+	delete[] llSol;
+	delete[] lhs;
+	delete[] rhs;
+	delete[] currColLb;
+	delete[] currColUb;
+
+	return feasIDindex;
+}
