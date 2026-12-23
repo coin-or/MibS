@@ -96,6 +96,11 @@ fi
 
 AC_COIN_CHECK_PACKAGE(Cbc, [cbc osi-cbc], [MibSLib])
 
+# CoinUtils can read instances in GMPL format only if it was built with
+# GLPK (ThirdParty/Glpk). Look for the same package, which defines
+# COIN_HAS_GLPK if it is found.
+AC_COIN_CHECK_PACKAGE(Glpk, [coinglpk], [MibSLib])
+
 #############################################################################
 #                              check MPI libraries                          #
 #############################################################################

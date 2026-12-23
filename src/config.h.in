@@ -9,6 +9,9 @@
 /* Define to 1 if the Cplex package is available */
 #undef COIN_HAS_CPLEX
 
+/* Define to 1 if the Glpk package is available */
+#undef COIN_HAS_GLPK
+
 /* Define to 1 if the Mpi package is available */
 #undef COIN_HAS_MPI
 
