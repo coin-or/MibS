@@ -205,11 +205,15 @@ class MibSCutGenerator : public BlisConGenerator {
                                                double* lpSol,
                                                double k = 0);
 
-    /** Helper function for ImprovingDirectionIC*/
+    /** Helper function for ImprovingDirectionIC. rowTimesRays holds the
+        products of the follower's rows and bounds with the rays. Missing ones
+        are added, so that several directions at one point can share them.
+        Pass an empty vector at a new point **/
     bool getAlphaImprovingDirectionIC(const MibSRays &extRay, double *uselessIneqs,
                                       double* lowerSolution,
                                       int numStruct, int numNonBasic, double* lpSol,
-                                      std::vector<double> &alphaVec);
+                                      std::vector<double> &alphaVec,
+                                      std::vector<std::vector<double> > &rowTimesRays);
 
     /** Helper function for hypercube IC*/
     void storeBestSolHypercubeIC(const double* lpSol, double optLowerObj,

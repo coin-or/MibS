@@ -699,8 +699,10 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
 		    delete [] lowerLevelSol;
 		    goto TERM_INTERSECTIONCUT;
                 }                   
+		std::vector<std::vector<double> > rowTimesRays;
 		intersectionFound = getAlphaImprovingDirectionIC(extRay, uselessIneqs, lowerLevelSol,
-							 numStruct, numNonBasic, lpSol, alpha);
+							 numStruct, numNonBasic, lpSol, alpha,
+							 rowTimesRays);
 
           localModel_->cutStats.intersectionSuccess += intersectionFound;
 
@@ -1721,7 +1723,8 @@ bool
 MibSCutGenerator::getAlphaImprovingDirectionIC(const MibSRays &extRay, double *uselessIneqs,
 				       double* lowerSolution, int numStruct,
 				       int numNonBasic, double* lpSol,
-				       std::vector<double> &alphaVec)
+				       std::vector<double> &alphaVec,
+				       std::vector<std::vector<double> > &rowTimesRays)
 {
     int i, j;
     int cntRows(0), rowIndex(0), colIndex(0);
@@ -1744,22 +1747,15 @@ MibSCutGenerator::getAlphaImprovingDirectionIC(const MibSRays &extRay, double *u
     double *rhs = new double[sizeRhs];
     CoinZeroN(rhs, sizeRhs);
 
-    double *ray= new double[numCols];
-    CoinZeroN(ray, numCols);
-
-    double * coeff = new double[sizeRhs];
-    CoinFillN(coeff, sizeRhs, 0.0);
-    
     //store A^2*x + G^2*y((x,y) is the optimal solution of relaxation)
     double *lCoeffsTimesLpSol = new double[lRows];
 
-    double *lCoeffsTimesRay = new double[lRows];
-    
     //store G^2*deltaY
     double *G2TimeslSol = new double[lRows];
 
     CoinPackedMatrix *matrixA2G2 = localModel_->getLowerConstCoefMatrix();
     CoinPackedMatrix *matrixG2 = localModel_->getG2Matrix();
+    assert(!matrixA2G2->isColOrdered());
 
     matrixA2G2->times(lpSol, lCoeffsTimesLpSol);
     matrixG2->times(lowerSolution, G2TimeslSol);
@@ -1795,22 +1791,66 @@ MibSCutGenerator::getAlphaImprovingDirectionIC(const MibSRays &extRay, double *u
        assert(rhs[i] > 0);
     }
 	
-    for(i = 0; i < numNonBasic; i++){
-	extRay.toDense(i, ray);
-	matrixA2G2->times(ray, lCoeffsTimesRay);
-	CoinDisjointCopyN(lCoeffsTimesRay, lRows, coeff);
-	for(j = 0; j < lCols; j++){
-	    value = ray[lColInd[j]];
-	    coeff[j + lRows] = value;
-	    coeff[j + lRows + lCols] = -1 * value;
+    /** Constraints that define the bilevel free set **/
+    std::vector<int> setRows;
+    for(j = 0; j < sizeRhs; j++){
+	if((uselessIneqs[j] > etol) && (rhs[j] < (infinity/10))){
+	    setRows.push_back(j);
 	}
+    }
+
+    /** Their products with the extreme rays, unless already computed **/
+    // Position of each column in the support of the rays, or -1
+    std::vector<int> supportPos(numCols, -1);
+    for(i = 0; i < extRay.getNumSupport(); i++){
+	supportPos[extRay.getSupport()[i]] = i;
+    }
+    const double *elements = matrixA2G2->getElements();
+    const int *indices = matrixA2G2->getIndices();
+    rowTimesRays.resize(sizeRhs);
+    for(size_t s = 0; s < setRows.size(); s++){
+	j = setRows[s];
+	std::vector<double> &products = rowTimesRays[j];
+	if(!products.empty()){
+	    continue;
+	}
+	products.resize(numNonBasic);
+	for(i = 0; i < numNonBasic; i++){
+	    const double *values = extRay.getSupportValues(i);
+	    const int ownIndex = extRay.getOwnIndex(i);
+	    const double ownValue = extRay.getOwnValue(i);
+	    auto entry = [&](int col){
+		return (col == ownIndex) ? ownValue :
+		    ((supportPos[col] >= 0) ? values[supportPos[col]] : 0.0);
+	    };
+	    if(j < lRows){
+		// Same order of summation as CoinPackedMatrix::times()
+		value = 0.0;
+		for(CoinBigIndex q = matrixA2G2->getVectorFirst(j);
+		    q < matrixA2G2->getVectorLast(j); q++){
+		    value += entry(indices[q]) * elements[q];
+		}
+		products[i] = value;
+	    }
+	    else if(j < lRows + lCols){
+		products[i] = entry(lColInd[j - lRows]);
+	    }
+	    else{
+		products[i] = -1 * entry(lColInd[j - lRows - lCols]);
+	    }
+	}
+    }
+
+    /** Step length along each ray **/
+    for(i = 0; i < numNonBasic; i++){
 	alphaUb = infinity;
 	isUnbounded = true;
-	for(j = 0; j < sizeRhs; j++){
-	    //uselessIneqs[j] = 3;
-	    if((uselessIneqs[j] > etol) && (coeff[j] > etol)){
-		value = rhs[j]/coeff[j];
-		if((alphaUb - value > etol) && (rhs[j] < (infinity/10))){
+	for(size_t s = 0; s < setRows.size(); s++){
+	    j = setRows[s];
+	    const double coeff = rowTimesRays[j][i];
+	    if(coeff > etol){
+		value = rhs[j]/coeff;
+		if(alphaUb - value > etol){
 		    alphaUb = value;
 		    isUnbounded = false;
 		}
@@ -1832,10 +1872,7 @@ MibSCutGenerator::getAlphaImprovingDirectionIC(const MibSRays &extRay, double *u
 	
 
     delete [] rhs;
-    delete [] ray;
-    delete [] coeff;
     delete [] lCoeffsTimesLpSol;
-    delete [] lCoeffsTimesRay;
     delete [] G2TimeslSol;
 
     return intersectionFound;
