@@ -30,7 +30,7 @@
 #include "SymConfig.h"
 #include "OsiSymSolverInterface.hpp"
 #endif
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
 #include "cplex.h"
 #include "OsiCpxSolverInterface.hpp"
 #endif
@@ -261,7 +261,7 @@ MibSHeuristic::lowerObjHeuristic()
 	}
 #endif
   }else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
     hSolver->setHintParam(OsiDoReducePrint);
     hSolver->messageHandler()->setLogLevel(0);
     CPXENVptr cpxEnv =
@@ -378,7 +378,7 @@ MibSHeuristic::lowerObjHeuristic()
 	}
 #endif
       }else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
 	lSolver->setHintParam(OsiDoReducePrint);
         lSolver->messageHandler()->setLogLevel(0);
 	CPXENVptr cpxEnv =
@@ -613,7 +613,7 @@ MibSHeuristic::objCutHeuristic()
       }
 #endif
     }else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
       lSolver->setHintParam(OsiDoReducePrint);
       lSolver->messageHandler()->setLogLevel(0);
       CPXENVptr cpxEnv =
@@ -727,7 +727,7 @@ MibSHeuristic::objCutHeuristic()
 	}
 #endif
   }else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
     hSolver->setHintParam(OsiDoReducePrint);
     hSolver->messageHandler()->setLogLevel(0);
         CPXENVptr cpxEnv =
@@ -844,7 +844,7 @@ MibSHeuristic::objCutHeuristic()
 	}
 	#endif
       }else if (feasCheckSolver == "CPLEX"){
-	#ifdef MIBS_HAS_CPLEX
+	#ifdef MIBS_HAS_OSICPX
 	lSolver->setHintParam(OsiDoReducePrint);
 	lSolver->messageHandler()->setLogLevel(0);
 	CPXENVptr cpxEnv =
@@ -1555,7 +1555,7 @@ MibSHeuristic::getBilevelSolution(const double * sol, double origLower,
       }
       #endif
     }else if (feasCheckSolver == "CPLEX"){
-      #ifdef MIBS_HAS_CPLEX
+      #ifdef MIBS_HAS_OSICPX
       lSolver->setHintParam(OsiDoReducePrint);
       lSolver->messageHandler()->setLogLevel(0);
       CPXENVptr cpxEnv =
@@ -1831,7 +1831,7 @@ MibSHeuristic::solveSubproblem(double beta, bool &foundSolution)
 	}
 #endif
   }else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
     sSolver->setHintParam(OsiDoReducePrint);
     sSolver->messageHandler()->setLogLevel(0);
     CPXENVptr cpxEnv =
