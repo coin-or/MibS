@@ -68,6 +68,7 @@ class MIBSLIB_EXPORT MibSParams : public AlpsParameterSet {
      useObjCutHeuristic,
      useWSHeuristic,
      useGreedyHeuristic,
+     heuristicNodeLim,
      useIntegerNoGoodCut,
      useNoGoodCut,
      useGeneralizedNoGoodCut,

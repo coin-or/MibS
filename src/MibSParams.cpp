@@ -148,6 +148,9 @@ MibSParams::createKeywordList() {
    keys_.push_back(make_pair(std::string("MibS_useGreedyHeuristic"),
 			     AlpsParameter(AlpsIntPar, useGreedyHeuristic)));
 
+   keys_.push_back(make_pair(std::string("MibS_heuristicNodeLim"),
+			     AlpsParameter(AlpsIntPar, heuristicNodeLim)));
+
    keys_.push_back(make_pair(std::string("MibS_useIntegerNoGoodCut"),
 			     AlpsParameter(AlpsIntPar, useIntegerNoGoodCut)));
    //legacy parameter name
@@ -457,6 +460,8 @@ MibSParams::setDefaultEntries() {
    setEntry(useWSHeuristic, PARAM_OFF);
 
    setEntry(useGreedyHeuristic, PARAM_NOTSET);
+
+   setEntry(heuristicNodeLim, 10000);
 
    setEntry(useIntegerNoGoodCut, PARAM_NOTSET);
 

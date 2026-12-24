@@ -1381,6 +1381,67 @@ MibSModel::loadAuxiliaryData(int lowerColNum, int lowerRowNum,
    
 }
 
+#ifdef COINUTILS_HAS_GLPK
+//#############################################################################
+// Read an instance in GMPL format into mps and return what readGMPL()
+// returns. GLPK makes each objective of the model a free row. Such rows
+// constrain nothing, and the row indices in the auxiliary file do not count
+// them, just as they do not count the objective of an MPS file. The free
+// rows are therefore removed, so that the rows are numbered in the order in
+// which the constraints appear in the model.
+//
+// The model is read into a second CoinMpsIO with a message handler passed
+// in, because readGMPL() deletes the handler that a CoinMpsIO creates for
+// itself and leaves messageHandler() NULL.
+static int
+readGMPLWithoutFreeRows(CoinMpsIO *mps, const char *modelFile,
+			const char *dataFile)
+{
+   CoinMessageHandler handler;
+   CoinMpsIO gmpl;
+   gmpl.passInMessageHandler(&handler);
+   // Keep the names, which readProblemData() copies.
+   int rc(gmpl.readGMPL(modelFile, dataFile, true));
+   if (rc){
+      return rc;
+   }
+
+   int i(0), j(0);
+   const int numRows(gmpl.getNumRows());
+   const int numCols(gmpl.getNumCols());
+   const double infinity(gmpl.getInfinity());
+   const double *rowLb(gmpl.getRowLower());
+   const double *rowUb(gmpl.getRowUpper());
+   std::vector<int> freeRows;
+   std::vector<double> keptRowLb, keptRowUb;
+   std::vector<std::string> rowNames, colNames;
+
+   for (i = 0; i < numRows; i++){
+      if ((rowLb[i] <= -infinity) && (rowUb[i] >= infinity)){
+	 freeRows.push_back(i);
+      }else{
+	 keptRowLb.push_back(rowLb[i]);
+	 keptRowUb.push_back(rowUb[i]);
+	 rowNames.push_back(gmpl.rowName(i));
+      }
+   }
+   for (j = 0; j < numCols; j++){
+      colNames.push_back(gmpl.columnName(j));
+   }
+
+   CoinPackedMatrix matrix(*gmpl.getMatrixByCol());
+   if (!freeRows.empty()){
+      matrix.deleteRows(static_cast<int>(freeRows.size()), &freeRows[0]);
+   }
+   mps->setMpsData(matrix, infinity, gmpl.getColLower(), gmpl.getColUpper(),
+		   gmpl.getObjCoefficients(), gmpl.integerColumns(),
+		   keptRowLb.empty() ? NULL : &keptRowLb[0],
+		   keptRowUb.empty() ? NULL : &keptRowUb[0],
+		   colNames, rowNames);
+   return 0;
+}
+#endif
+
 //#############################################################################
 void 
 MibSModel::readProblemData()
@@ -1413,10 +1474,10 @@ MibSModel::readProblemData()
    case 1: // ampl/gmpl
      {
 #ifdef COINUTILS_HAS_GLPK
-       rc = mps->readGMPL(getUpperAmplModelFile().c_str(), 
-			  getUpperAmplDataFile().c_str());
+       rc = readGMPLWithoutFreeRows(mps, getUpperAmplModelFile().c_str(),
+				    getUpperAmplDataFile().c_str());
 #else
-       throw CoinError("Trying to read a GMPL file with when GMPL support is"
+       throw CoinError("Trying to read a GMPL file, but GMPL support is "
                        "not built in", "readInstance", "MibSModel");
 #endif
        break;
@@ -3431,26 +3492,7 @@ MibSModel::setUpEvalModels(CoinPackedMatrix *matrixG2, double *optSol,
     }
     
 
-    if (feasCheckSolver == "Cbc"){
-	nSolver = new OsiCbcSolverInterface();
-    }else if (feasCheckSolver == "SYMPHONY"){
-#ifdef MIBS_HAS_SYMPHONY
-	nSolver = new OsiSymSolverInterface();
-#else
-	throw CoinError("SYMPHONY chosen as solver, but it has not been enabled",
-			"setUpEvalModels", "MibSModel");
-#endif
-    }else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
-	nSolver = new OsiCpxSolverInterface();
-#else
-	throw CoinError("CPLEX chosen as solver, but it has not been enabled",
-			"setUpEvalModels", "MibSModel");
-#endif
-    }else{
-	throw CoinError("Unknown solver chosen",
-			"setUpModel", "MibsBilevel");
-    }
+    nSolver = createFeasCheckSolver();
 
     nSolver->loadProblem(*coefMatrix, colLb, colUb,
 			 objCoeffs, rowLb, rowUb);
@@ -5558,6 +5600,35 @@ MibSModel::findBranchingCandidates(const double *solution, bool *candidate)
        }
     }
     return numCands;
+}
+
+//#############################################################################
+OsiSolverInterface *
+MibSModel::createFeasCheckSolver()
+{
+    std::string feasCheckSolver(MibSPar_->entry(MibSParams::feasCheckSolver));
+
+    if (feasCheckSolver == "Cbc"){
+	return new OsiCbcSolverInterface();
+    }else if (feasCheckSolver == "SYMPHONY"){
+#ifdef MIBS_HAS_SYMPHONY
+	return new OsiSymSolverInterface();
+#else
+	throw CoinError("SYMPHONY chosen as solver, but it has not been enabled",
+			"createFeasCheckSolver", "MibSModel");
+#endif
+    }else if (feasCheckSolver == "CPLEX"){
+#ifdef MIBS_HAS_CPLEX
+	return new OsiCpxSolverInterface();
+#else
+	throw CoinError("CPLEX chosen as solver, but it has not been enabled",
+			"createFeasCheckSolver", "MibSModel");
+#endif
+    }
+    throw CoinError("Unknown solver chosen (MibS_feasCheckSolver is " +
+		    feasCheckSolver + "; override createFeasCheckSolver() "
+		    "in a class derived from MibSModel to use another solver)",
+		    "createFeasCheckSolver", "MibSModel");
 }
 
 //#############################################################################

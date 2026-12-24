@@ -1778,26 +1778,7 @@ MibSBilevel::setUpDecomposedUBModel(OsiSolverInterface * oSolver,
 	colIndex ++;
     }
 
-    if(feasCheckSolver == "Cbc"){
-	nSolver = new OsiCbcSolverInterface();
-    }else if(feasCheckSolver == "SYMPHONY"){
-	#ifdef MIBS_HAS_SYMPHONY
-	nSolver = new OsiSymSolverInterface();
-	#else
-	throw CoinError("SYMPHONY chosen as solver, but it has not been enabled",
-			"setUpDecomposedUBModel", "MibsBilevel");
-	#endif
-    }else if(feasCheckSolver == "CPLEX"){
-	#ifdef MIBS_HAS_CPLEX
-	nSolver = new OsiCpxSolverInterface();
-	#else
-	throw CoinError("CPLEX chosen as solver, but it has not been enabled",
-			"setUpDecomposedUBModel", "MibsBilevel");
-	#endif
-    }else{
-	throw CoinError("Unknown solver chosen",
-			"setUpDecomposedUBModel", "MibsBilevel");
-    }
+    nSolver = model_->createFeasCheckSolver();
 
     nSolver->loadProblem(newMat, colLb, colUb,
 			 objCoeffs, rowLb, rowUb);
@@ -1841,8 +1822,6 @@ MibSBilevel::setUpUBModel(OsiSolverInterface * oSolver,
 			  bool newOsi, const double *lpSol)
 {
     
-    std::string feasCheckSolver =
-	model_->MibSPar_->entry(MibSParams::feasCheckSolver);
 
     OsiSolverInterface * nSolver;
 
@@ -1916,26 +1895,7 @@ MibSBilevel::setUpUBModel(OsiSolverInterface * oSolver,
 	    }
 	}
     
-        if (feasCheckSolver == "Cbc"){
-	    nSolver = new OsiCbcSolverInterface();
-	}else if (feasCheckSolver == "SYMPHONY"){
-#ifdef MIBS_HAS_SYMPHONY
-	    nSolver = new OsiSymSolverInterface();
-#else
-	    throw CoinError("SYMPHONY chosen as solver, but it has not been enabled",
-			    "setUpUBModel", "MibsBilevel");
-#endif
-	}else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
-	    nSolver = new OsiCpxSolverInterface();
-#else
-	    throw CoinError("CPLEX chosen as solver, but it has not been enabled",
-			    "setUpUBModel", "MibsBilevel");
-#endif
-	}else{
-	    throw CoinError("Unknown solver chosen",
-			    "setUpUBModel", "MibsBilevel");
-	}
+        nSolver = model_->createFeasCheckSolver();
     
         int * integerVars = new int[colNum];
         double * objCoeffs = new double[colNum];
@@ -2097,7 +2057,7 @@ MibSBilevel::setUpModel(OsiSolverInterface * oSolver, bool newOsi,
   double * lObjCoeffs = model_->getLowerObjCoeffs();
      
   const CoinPackedMatrix * matrix = oSolver->getMatrixByRow();
-  double coeff(0.0);
+  double coeff(0.0), value(0.0);
   if (!lpSol){
      lpSol = oSolver->getColSolution();   
   }
@@ -2131,26 +2091,7 @@ MibSBilevel::setUpModel(OsiSolverInterface * oSolver, bool newOsi,
 	  rowUb[i] = origRowUb[index1];
       }
       
-     if (feasCheckSolver == "Cbc"){
-	nSolver = new OsiCbcSolverInterface();
-     }else if (feasCheckSolver == "SYMPHONY"){
-#ifdef MIBS_HAS_SYMPHONY
-	nSolver = new OsiSymSolverInterface();
-#else
-	throw CoinError("SYMPHONY chosen as solver, but it has not been enabled",
-			"setUpModel", "MibsBilevel");
-#endif
-     }else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
-	nSolver = new OsiCpxSolverInterface();
-#else
-	throw CoinError("CPLEX chosen as solver, but it has not been enabled",
-			"setUpModel", "MibsBilevel");
-#endif
-     }else{
-	throw CoinError("Unknown solver chosen",
-			"setUpModel", "MibsBilevel");
-     }
+     nSolver = model_->createFeasCheckSolver();
 
      double * colUb = new double[lCols];
      double * colLb = new double[lCols];
@@ -2438,7 +2379,18 @@ MibSBilevel::setUpModel(OsiSolverInterface * oSolver, bool newOsi,
 	      index2 = uColIndices[j];
 	      coeff = matrix->getCoefficient(index1, index2);
 	      if (coeff != 0){
-		  upComp[i] += mult * coeff * lpSol[index2];
+		  // Round an integer variable that is integral within
+		  // tolerance, as is done when fixing the linking variables.
+		  // Otherwise errors below etol in several variables can add
+		  // up to more than etol in the right-hand side, which is then
+		  // not rounded below, and the lower-level problem can lose
+		  // its optimal solutions.
+		  value = lpSol[index2];
+		  if (model_->solver()->isInteger(index2) &&
+		      fabs(value - floor(value + 0.5)) < etol){
+		      value = floor(value + 0.5);
+		  }
+		  upComp[i] += mult * coeff * value;
 	      }
 	  }
       }
