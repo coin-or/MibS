@@ -6,7 +6,7 @@
 /*          Ted Ralphs, Lehigh University                                    */
 /*          Sahar Tahernajad, Lehigh University                              */
 /*                                                                           */
-/* Copyright (C) 2007-2019 Lehigh University, Scott DeNegre, and Ted Ralphs. */
+/* Copyright (C) 2007-2023 Lehigh University, Scott DeNegre, and Ted Ralphs. */
 /* All Rights Reserved.                                                      */
 /*                                                                           */
 /* This software is licensed under the Eclipse Public License. Please see    */
@@ -28,6 +28,21 @@
 #define PARAM_OFF      0
 #define PARAM_ON       1
 
+/*---------  limits for intersection cuts  -----------------------*/
+/* An intersection cut is discarded if the largest absolute value of its   */
+/* coefficients exceeds the smallest by more than this factor, or if the   */
+/* current solution violates it by less than this fraction of the largest. */
+#define MIBS_IC_MAX_DYNAMISM      1.0e9
+#define MIBS_IC_MIN_REL_VIOLATION 1.0e-9
+
+//#############################################################################
+
+enum MibSVarType{
+    MibSVarUpper,
+    MibSVarLinking,
+    MibSVarLower,
+};
+
 //#############################################################################
 
 enum MibSSolType{
@@ -38,10 +53,22 @@ enum MibSSolType{
 
 //#############################################################################
 
+enum MibSMILPCutStrategy{
+   MibSMILPCutStrategyNotSet = -2,
+   MibSMILPCutStrategyDefault,         //blisCutStrategyNotSet 
+   MibSMILPCutStrategyNone,             //blisCutStrategyNone
+   MibSMILPCutStrategyRoot,            //blisCutStrategyRoot
+   MibSMILPCutStrategyAuto,            //blisCutStrategyAuto 
+   MibSMILPCutStrategyPeriodic         //blisCutStrategyPeriodic
+};
+
+//#############################################################################
+
 enum MibSBranchingStrategy{
     MibSBranchingStrategyNotSet = -1,
     MibSBranchingStrategyFractional,
-    MibSBranchingStrategyLinking
+    MibSBranchingStrategyLinking,
+    MibSBranchingStrategyLower
 };
  
 //#############################################################################
@@ -63,28 +90,52 @@ enum MibSLinkingPoolTag{
 
 //#############################################################################
 
-enum MibSBendersCutType{
-    MibSBendersCutTypeJustOneCut = 0,
-    MibSBendersCutTypeMultipleCuts
+enum MibSBendersInterdictionCutType{
+    MibSBendersInterdictionCutTypeJustOneCut = 0,
+    MibSBendersInterdictionCutTypeMultipleCuts
 };
 
 //#############################################################################
 
 enum MibSIntersectionCutType{
     MibSIntersectionCutTypeNotSet = 0,
-    MibSIntersectionCutTypeIC,
-    MibSIntersectionCutTypeWatermelon,
-    MibSIntersectionCutTypeHypercubeIC,
-    MibSIntersectionCutTypeTenderIC,
-    MibSIntersectionCutTypeHybridIC
+    MibSIntersectionCutImprovingSolution,
+    MibSIntersectionCutImprovingDirection,
+    MibSIntersectionCutHypercube,
+    MibSIntersectionCutTender,
+    MibSIntersectionCutHybrid
 };
 
 //#############################################################################
 
-enum MibSBilevelFreeSetTypeIC{
-    MibSBilevelFreeSetTypeICNotSet = -1,
-    MibSBilevelFreeSetTypeICWithLLOptSol,
-    MibSBilevelFreeSetTypeICWithNewLLSol
+enum MibSBilevelFreeSetTypeISIC{
+    MibSBilevelFreeSetTypeISICNotSet = -1,
+    MibSBilevelFreeSetTypeISICWithLLOptSol,
+    MibSBilevelFreeSetTypeISICWithNewLLSol
+};
+
+//#############################################################################
+
+enum MibSIDICGenStrategy{
+    MibSIDICGenStrategyNotSet = -1,
+    MibSIDICGenStrategyAlways,
+    MibSIDICGenStrategyAlwaysRoot,
+    MibSIDICGenStrategyXYInt,
+    MibSIDICGenStrategyLInt,
+    MibSIDICGenStrategyYInt,
+    MibSIDICGenStrategyYLInt
+};
+
+//#############################################################################
+
+enum MibSISICGenStrategy{
+    MibSISICGenStrategyNotSet = -1,
+    MibSISICGenStrategyAlways,
+    MibSISICGenStrategyAlwaysRoot,
+    MibSISICGenStrategyXYInt,
+    MibSISICGenStrategyLInt,
+    MibSISICGenStrategyYInt,
+    MibSISICGenStrategyYLInt,
 };
 
 //#############################################################################

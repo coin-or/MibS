@@ -20,7 +20,7 @@
 # Authors: Scott DeNegre, Lehigh University                                 #
 #          Ted Ralphs, Lehigh University                                    #
 #          Sahar Tahernajad, Lehigh University                              #
-# Copyright (C) 2007-2019 Lehigh University, Scott DeNegre, Ted Ralphs,     #
+# Copyright (C) 2007-2023 Lehigh University, Scott DeNegre, Ted Ralphs,     #
 #                         and Sahar Tahernajad                              #
 # All Rights Reserved.                                                      #
 #                                                                           #
@@ -117,7 +117,7 @@ am__configure_deps = $(am__aclocal_m4_deps) $(CONFIGURE_DEPENDENCIES) \
 DIST_COMMON = $(srcdir)/Makefile.am $(includecoin_HEADERS)
 mkinstalldirs = $(install_sh) -d
 CONFIG_HEADER = config.h config_mibs.h
-CONFIG_CLEAN_FILES = mibs.par
+CONFIG_CLEAN_FILES =
 CONFIG_CLEAN_VPATH_FILES =
 am__installdirs = "$(DESTDIR)$(bindir)" "$(DESTDIR)$(libdir)" \
 	"$(DESTDIR)$(includecoindir)"
@@ -462,11 +462,11 @@ AM_LDFLAGS = $(LT_LDFLAGS)
 ########################################################################
 
 # Here list all the header files that are required by a user of the library,
-# and that therefore should be installed in 'install/coin'
+# and that therefore should be installed in 'install/coin'. MibSConfig.hpp
+# is not listed: install-exec-local installs config_mibs.h in its place.
 includecoindir = $(includedir)/coin-or
 includecoin_HEADERS = \
 	MibSBilevel.hpp \
-	MibSConfig.hpp \
 	MibSParams.hpp \
 	MibSBranchObjectInt.hpp \
 	MibSConstants.hpp \
@@ -540,8 +540,6 @@ stamp-h2: $(srcdir)/config_mibs.h.in $(top_builddir)/config.status
 
 distclean-hdr:
 	-rm -f config.h stamp-h1 config_mibs.h stamp-h2
-mibs.par: $(top_builddir)/config.status $(srcdir)/mibs.par.in
-	cd $(top_builddir) && $(SHELL) ./config.status $(subdir)/$@
 install-binPROGRAMS: $(bin_PROGRAMS)
 	@$(NORMAL_INSTALL)
 	@list='$(bin_PROGRAMS)'; test -n "$(bindir)" || list=; \
@@ -1035,10 +1033,10 @@ uninstall-am: uninstall-binPROGRAMS uninstall-includecoinHEADERS \
 #############################################################################
 
 install-exec-local:
-	$(install_sh_DATA) config_mibs.h $(DESTDIR)$(includecoindir)/MibsConfig.h
+	$(install_sh_DATA) config_mibs.h $(DESTDIR)$(includecoindir)/MibSConfig.hpp
 
 uninstall-local:
-	rm -f $(DESTDIR)$(includecoindir)/MibSConfig.h
+	rm -f $(DESTDIR)$(includecoindir)/MibSConfig.hpp
 
 # Tell versions [3.59,3.63) of GNU make to not export all variables.
 # Otherwise a system limit (for SysV at least) may be exceeded.

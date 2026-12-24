@@ -6,7 +6,7 @@
 /*          Ted Ralphs, Lehigh University                                    */
 /*          Sahar Tahernajad, Lehigh University                              */
 /*                                                                           */
-/* Copyright (C) 2007-2019 Lehigh University, Scott DeNegre, and Ted Ralphs. */
+/* Copyright (C) 2007-2023 Lehigh University, Scott DeNegre, and Ted Ralphs. */
 /* All Rights Reserved.                                                      */
 /*                                                                           */
 /* This software is licensed under the Eclipse Public License. Please see    */
@@ -62,15 +62,15 @@ MibSCutGenerator::MibSCutGenerator(MibSModel *mibs)
   upper_ = 0.0;
   maximalCutCount_ = 0;
   numCalledBoundCut_ = -1;
-  isBigMIncObjSet_ = false;
-  bigMIncObj_ = 0.0;
-  watermelonICSolver_ = 0;
+  isBigMBendBinSet_ = false;
+  bigMBendBin_ = 0.0;
+  ImprovingDirectionICSolver_ = 0;
 }
 
 //#############################################################################
 MibSCutGenerator::~MibSCutGenerator()
 {
-    if(watermelonICSolver_) delete watermelonICSolver_;
+    if(ImprovingDirectionICSolver_) delete ImprovingDirectionICSolver_;
 
 }
 
@@ -308,21 +308,20 @@ MibSCutGenerator::feasibilityCuts(BcpsConstraintPool &conPool)
   //bool simpleCutOnly 
   //= localModel_->MibSPar_->entry(MibSParams::simpleCutOnly);
     
-   bool usePureIntegerCut 
-	= localModel_->MibSPar_->entry(MibSParams::usePureIntegerCut);
+   bool useIntegerNoGoodCut 
+	= localModel_->MibSPar_->entry(MibSParams::useIntegerNoGoodCut);
 
    bool useValFuncCut 
     = localModel_->MibSPar_->entry(MibSParams::useValFuncCut);
 
-  if(usePureIntegerCut && !useValFuncCut){
-    return bilevelFeasCut1(conPool) ? true : false;
+  if(useIntegerNoGoodCut && !useValFuncCut){
+    return bilevelFeasCut1(conPool);
   }
-  else if(!usePureIntegerCut && useValFuncCut){
-    return bilevelFeasCut2(conPool) ? true : false;
+  else if(!useIntegerNoGoodCut && useValFuncCut){
+    return bilevelFeasCut2(conPool);
   }
-  else if(usePureIntegerCut && useValFuncCut){
-     return ((bilevelFeasCut1(conPool) ? true : false) || 
-	     (bilevelFeasCut2(conPool) ? true : false));
+  else if(useIntegerNoGoodCut && useValFuncCut){
+     return (bilevelFeasCut1(conPool) + bilevelFeasCut2(conPool));
   }
   else{
     //std::cout << "No MIBS Cuts generated" << std::endl;
@@ -334,17 +333,13 @@ MibSCutGenerator::feasibilityCuts(BcpsConstraintPool &conPool)
 //#############################################################################
 int
 MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
-				   double *optLowerSolution, MibSIntersectionCutType ICType)
+				   double *optLowerSolution,
+                                   MibSIntersectionCutType ICType)
 {
     
-    //MibSIntersectionCutType ICType = static_cast<MibSIntersectionCutType>
-    //	    (localModel_->MibSPar_->entry(MibSParams::intersectionCutType));
-
-    //std::cout << "ICType = " << ICType << std::endl;
-
-	MibSBilevelFreeSetTypeIC bilevelFreeSetType =
-	    static_cast<MibSBilevelFreeSetTypeIC>
-	    (localModel_->MibSPar_->entry(MibSParams::bilevelFreeSetTypeIC));
+	MibSBilevelFreeSetTypeISIC bilevelFreeSetType =
+	    static_cast<MibSBilevelFreeSetTypeISIC>
+	    (localModel_->MibSPar_->entry(MibSParams::bilevelFreeSetTypeISIC));
 	
 	int useLinkingSolutionPool(localModel_->MibSPar_->entry
 		       (MibSParams::useLinkingSolutionPool));
@@ -415,6 +410,9 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
 	    case CoinWarmStartBasis::isFree:
 		rstat[i] = VAR_FREE;
 		break;
+	    case CoinWarmStartBasis::superBasic:
+                assert(false);
+                break;
 	    }
 	}
 
@@ -436,6 +434,9 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
 	    case CoinWarmStartBasis::isFree:
 		cstat[i] = VAR_FREE;
 		break;
+	    case CoinWarmStartBasis::superBasic:
+                assert(false);
+                break;
 	    }
 	}
 	
@@ -479,10 +480,22 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
 	cnt = 0;
 
 	//get Optimal tableau
-	double ** extRay = new double*[numNonBasic];
-	for(i = 0; i < numNonBasic; ++i){
-	    extRay[i] = new double[numStruct];
+
+	// The basic structural variables, and their positions in the basis
+	int numSupport(0);
+	int * supportPos = new int[numBasicOrig];
+	int * support = new int[numBasicOrig];
+	for(j = 0; j < numBasicOrig; j++){
+	    if(basicIndex[j] < numStruct){
+		supportPos[numSupport] = j;
+		support[numSupport] = basicIndex[j];
+		numSupport++;
+	    }
 	}
+
+	MibSRays extRay(numStruct, numNonBasic, numSupport, support);
+	double * rayValues = NULL;
+	int k(0);
 
 	double * coef = new double[numRows];
 
@@ -491,22 +504,18 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
 	for(i = 0; i < numCols; i++){
 	    if(isBasic[i] < 1){
 		mult = 1;
-		for(j = 0; j < numStruct; j++){
-		    extRay[cnt][j] = 0;
-		}
 		solver->getBInvACol(i,coef);
 		if((i >= numStruct) && (i-numStruct < numArtf)){
 		    if(rowsense[i-numStruct] == 'G'){
 			mult = -1;
 		    }
 		}
-		for(j = 0; j < numBasicOrig; j++){
-		    if(basicIndex[j] < numStruct){
-			extRay[cnt][basicIndex[j]] = -1 * mult * coef[j];
-		    }
+		rayValues = extRay.getSupportValues(cnt);
+		for(k = 0; k < numSupport; k++){
+		    rayValues[k] = -1 * mult * coef[supportPos[k]];
 		}
 		if(i < numStruct){
-		    extRay[cnt][i] = 1;
+		    extRay.setOwn(cnt, i, 1);
 		}
 		cnt++;
 	    }
@@ -515,57 +524,46 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
 	for(i = 0; i < numStruct; i++){
 	    if(cstat[i] == VAR_AT_LB){
 		if(fabs(colLb[i] - colUb[i]) < etol){
-		    for(j = 0; j < numStruct; j++){
-			extRay[cnt][j] = 0;
-		    }
 		    solver->getBInvACol(i,coef);
+		    rayValues = extRay.getSupportValues(cnt);
 		    if(colLb[i] > etol){
-			for(j = 0; j < numBasicOrig; j++){
-			    if(basicIndex[j] < numStruct){
-				extRay[cnt][basicIndex[j]] = -1 * coef[j];
-			    }
+			for(k = 0; k < numSupport; k++){
+			    rayValues[k] = -1 * coef[supportPos[k]];
 			}
-			extRay[cnt][i] = 1;
+			extRay.setOwn(cnt, i, 1);
 			cnt++;
 		    }
 		    else{
-			for(j = 0; j < numBasicOrig; j++){
-			    if(basicIndex[j] < numStruct){
-				extRay[cnt][basicIndex[j]] = coef[j];
-			    }
+			for(k = 0; k < numSupport; k++){
+			    rayValues[k] = coef[supportPos[k]];
 			}
-			extRay[cnt][i] = -1;
+			extRay.setOwn(cnt, i, -1);
 			cnt++;
 		    }
 		}
 		else if(colLb[i] > etol){
-		    for(j = 0; j < numStruct; j++){
-			extRay[cnt][j] = 0;
-		    }
 		    solver->getBInvACol(i,coef);
-		    for(j = 0; j < numBasicOrig; j++){
-			if(basicIndex[j] < numStruct){
-			    extRay[cnt][basicIndex[j]] = -1 * coef[j];
-			}
+		    rayValues = extRay.getSupportValues(cnt);
+		    for(k = 0; k < numSupport; k++){
+			rayValues[k] = -1 * coef[supportPos[k]];
 		    }
-		    extRay[cnt][i] = 1;
+		    extRay.setOwn(cnt, i, 1);
 		    cnt++;
 		}
 	    }
 	    else if(cstat[i] == VAR_AT_UB){
-		for(j = 0; j < numStruct; j++){
-		    extRay[cnt][j] = 0;
-		}
 		solver->getBInvACol(i,coef);
-		for(j = 0; j < numBasicOrig; j++){
-		    if(basicIndex[j] < numStruct){
-			extRay[cnt][basicIndex[j]] = coef[j];
-		    }
+		rayValues = extRay.getSupportValues(cnt);
+		for(k = 0; k < numSupport; k++){
+		    rayValues[k] = coef[supportPos[k]];
 		}
-		extRay[cnt][i] = -1;
+		extRay.setOwn(cnt, i, -1);
 		cnt++;
 	    }
 	}
+
+	delete [] supportPos;
+	delete [] support;
 	
 	std::vector<double> alpha(numNonBasic);
 
@@ -579,19 +577,19 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
 	    shouldFindBestSol = false;
 	}
 	switch(ICType){
-	case MibSIntersectionCutTypeIC:
+	case MibSIntersectionCutImprovingSolution:
 	    {
-		if(bilevelFreeSetType == MibSBilevelFreeSetTypeICWithNewLLSol){
+		if(bilevelFreeSetType == MibSBilevelFreeSetTypeISICWithNewLLSol){
 		    //it shows which lower level rows are not
 		    //necessary to be included in the convex set
 		    double *uselessIneqs = new double[lRows];
 		    double *lowerLevelSol = new double[lCols];
 		    CoinZeroN(uselessIneqs, lRows);
 		    CoinZeroN(lowerLevelSol, lCols);
-		    isTimeLimReached = false;
-		    findLowerLevelSol(uselessIneqs, lowerLevelSol, sol, isTimeLimReached);
-		    if(isTimeLimReached == true){
-			goto TREM_INTERSECTIONCUT;
+		    if (!findLowerLevelSolImprovingSolutionIC(uselessIneqs, lowerLevelSol, sol)){
+                       delete [] uselessIneqs;
+                       delete [] lowerLevelSol;
+                       goto TERM_INTERSECTIONCUT;
 		    }
 		    intersectionFound = getAlphaIC(extRay, uselessIneqs, lowerLevelSol,
 						   numStruct, numNonBasic, sol, alpha);
@@ -605,52 +603,56 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
 		}
 		else{
 		    intersectionFound = getAlphaIC(extRay, NULL, optLowerSolution,
-						   numStruct, numNonBasic, sol, alpha);
+                                                  numStruct, numNonBasic, sol,
+                                                  alpha);
 		    if(intersectionFound == false){
 			localModel_->bS_->shouldPrune_ = true;
 		    }
 		}
 		break;
 	    }
-        case MibSIntersectionCutTypeWatermelon:
+        case MibSIntersectionCutImprovingDirection:
 	    {
 		double *uselessIneqs = new double[lRows + 2 * lCols];
 	        double *lowerLevelSol = new double[lCols];
 	        CoinZeroN(uselessIneqs, lRows);
 	        CoinZeroN(lowerLevelSol, lCols);
-		isTimeLimReached = false;
-	        findLowerLevelSolWatermelonIC(uselessIneqs, lowerLevelSol, lpSol, isTimeLimReached);
-		if(isTimeLimReached == true){
-		    goto TREM_INTERSECTIONCUT;
+	        if (!findLowerLevelSolImprovingDirectionIC(uselessIneqs, lowerLevelSol, lpSol)){
+		    delete [] uselessIneqs;
+		    delete [] lowerLevelSol;
+		    goto TERM_INTERSECTIONCUT;
 		}
-		intersectionFound = getAlphaWatermelonIC(extRay, uselessIneqs, lowerLevelSol,
+		intersectionFound = getAlphaImprovingDirectionIC(extRay, uselessIneqs, lowerLevelSol,
 							 numStruct, numNonBasic, lpSol, alpha);
 	        delete [] uselessIneqs;
 	        delete [] lowerLevelSol;
 	        break;
 	    }
-	case MibSIntersectionCutTypeHypercubeIC:
+	case MibSIntersectionCutHypercube:
 	    if(shouldFindBestSol == true){
 		isTimeLimReached = false;
 		storeBestSolHypercubeIC(sol, bS->objValVec_, isTimeLimReached);
 		if(isTimeLimReached == true){
-		    goto TREM_INTERSECTIONCUT;
+		    goto TERM_INTERSECTIONCUT;
 		}
 	    }
 	    getAlphaHypercubeIC(extRay, numStruct, numNonBasic, alpha);
 	    break;
-	case MibSIntersectionCutTypeTenderIC:
+	case MibSIntersectionCutTender:
 	    if(shouldFindBestSol == true){
-		storeBestSolTenderIC(sol, bS->objValVec_[0]);
+		storeBestSolTenderIC(sol, bS->getStoredLowerObjVal());
 	    }
 	    getAlphaTenderIC(extRay, numNonBasic, alpha);
 	    break;
-	case MibSIntersectionCutTypeHybridIC:
+	case MibSIntersectionCutHybrid:
 	    if(shouldFindBestSol == true){
-		storeBestSolTenderIC(sol, bS->objValVec_[0]);
+		storeBestSolTenderIC(sol, bS->getStoredLowerObjVal());
 	    }
 	    getAlphaHypercubeIC(extRay, numStruct, numNonBasic, alpha);
 	    break;
+	case MibSIntersectionCutTypeNotSet:
+		throw CoinError("Intersection cut type not set",
+				"intersectionCuts", "MibSCutGenerator");
 	}
 	
 	if(intersectionFound){
@@ -755,35 +757,28 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
 				"intersectionCuts", "MibSCutGenerator");
 	    }
 
-	    numCuts += addCut(conPool, cutLb, cutUb, indexList, valsList,
-			      allowRemoveCut);
-
-	    if(numCuts == 0){
-		MibSBranchingStrategy branchPar = static_cast<MibSBranchingStrategy>
-		    (localModel_->MibSPar_->entry(MibSParams::branchStrategy));
-		if(branchPar == MibSBranchingStrategyFractional){
-		    double scaleConFactor = localModel_->BlisPar()->entry
-			(BlisParams::scaleConFactor);
-		    double maxElem = 0.0;
-		    double minElem = ALPS_DBL_MAX;
-		    double scaleFactor;
-		    for(i = 0; i < valsList.size(); i++){
-			if(fabs(valsList[i]) > maxElem){
-			    maxElem = fabs(valsList[i]);
-			}
-			if(fabs(valsList[i]) < minElem){
-			    minElem = fabs(valsList[i]);
-			}
-			if(minElem != 0.0){
-			    scaleFactor = maxElem/minElem;
-			}
-			if(scaleFactor > scaleConFactor){
-			    std::cout << "scaleFactor = " << scaleFactor << std::endl;
-			    throw CoinError("Bad scaling", "intersectionCuts",
-					    "MibSCutGenerator");
-			}
-		    }
-		}
+	    // Discard a cut that is numerically unsafe. In exact arithmetic
+	    // the current solution violates an intersection cut by exactly
+	    // one, but a cut computed from a tableau that contains earlier
+	    // intersection cuts can have coefficients that grow geometrically
+	    // from one pass to the next (they double at every pass at a node
+	    // of IBLP-DEN2's milp_5_10_50_2310_5k). Such a cut ends up
+	    // cutting off nothing in floating point and is generated again at
+	    // every pass, so the node is never finished. Without a cut, the
+	    // node is branched on instead, on a linking variable if the
+	    // solution is integral.
+	    double maxElem(0.0), minElem(ALPS_DBL_MAX), activity(0.0);
+	    for(i = 0; i < (int) valsList.size(); i++){
+		maxElem = CoinMax(maxElem, fabs(valsList[i]));
+		minElem = CoinMin(minElem, fabs(valsList[i]));
+		activity += valsList[i] * sol[indexList[i]];
+	    }
+	    if((maxElem > MIBS_IC_MAX_DYNAMISM * minElem) ||
+	       (activity - cutUb < MIBS_IC_MIN_REL_VIOLATION * maxElem)){
+		localModel_->counterDiscardedIC_++;
+	    }else{
+		numCuts += addCut(conPool, cutLb, cutUb, indexList, valsList,
+				  allowRemoveCut);
 	    }
 
 	    
@@ -792,7 +787,7 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
 	    valsList.clear();
 	}
 
- TREM_INTERSECTIONCUT:
+ TERM_INTERSECTIONCUT:
 	solver->disableSimplexInterface();
 
 	delete ws;
@@ -803,18 +798,15 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
 	delete[] basicIndex;
 	delete[] isBasic;
 	delete[] coef;
-	for(i = 0; i < numNonBasic; ++i){
-	    delete[] extRay[i];
-	}
-	delete[] extRay;
 	
 	return numCuts;
 }
 
 //#############################################################################
-void
-MibSCutGenerator::findLowerLevelSol(double *uselessIneqs, double *lowerLevelSol,
-				    const double *sol, bool &isTimeLimReached)
+bool
+MibSCutGenerator::findLowerLevelSolImprovingSolutionIC(double *uselessIneqs,
+                                                       double *lowerLevelSol,
+                                                       const double *sol)
 {
     
     std::string feasCheckSolver(localModel_->MibSPar_->entry
@@ -824,6 +816,8 @@ MibSCutGenerator::findLowerLevelSol(double *uselessIneqs, double *lowerLevelSol,
     int whichCutsLL(localModel_->MibSPar_->entry
 		    (MibSParams::whichCutsLL));
 
+    bool foundSolution(false);
+    
     double timeLimit(localModel_->AlpsPar()->entry(AlpsParams::timeLimit));
     double remainingTime(0.0);
 
@@ -831,9 +825,8 @@ MibSCutGenerator::findLowerLevelSol(double *uselessIneqs, double *lowerLevelSol,
     OsiSolverInterface * oSolver = localModel_->solver();
     double infinity(oSolver->getInfinity());
     int i, j;
-    int index(0), cntA2(0), cntG2(0), cntInt(0);
-    double coef(0.0), lObjVal(0.0), value(0.0);
-    int numCols(localModel_->getNumCols());
+    int index(0), cntInt(0);
+    double lObjVal(0.0);
     int uCols(localModel_->getUpperDim());
     int lCols(localModel_->getLowerDim());
     int lRows(localModel_->getLowerRowNum());
@@ -858,10 +851,6 @@ MibSCutGenerator::findLowerLevelSol(double *uselessIneqs, double *lowerLevelSol,
 
     //stores A^2*x (x is the optimal first-level solution of relaxation)
     double *multA2XOpt = new double[lRows];
-    //stores A^2*lb(x)
-    double *multA2XLb = new double[lRows];
-    //stores A^2*ub(x)
-    double *multA2XUb =new double[lRows];
     //store max(A^2*lb(x), A^2*ub(x))
     double *multA2XMax = new double[lRows];
 
@@ -912,10 +901,12 @@ MibSCutGenerator::findLowerLevelSol(double *uselessIneqs, double *lowerLevelSol,
     matrixG2 = localModel_->getG2Matrix();
 
     matrixA2->times(optUpperSol, multA2XOpt);
-    matrixA2->times(upperColLb, multA2XLb);
-    matrixA2->times(upperColUb, multA2XUb);
     for(i = 0; i < lRows; i++){
-	multA2XMax[i] = CoinMax(multA2XLb[i], multA2XUb[i]);
+       multA2XMax[i] = 0;
+       for(j = 0; j < uCols; j++){
+          multA2XMax[i] += CoinMax(upperColLb[j]*matrixA2->getCoefficient(i,j),
+                                   upperColUb[j]*matrixA2->getCoefficient(i,j));
+       }
     }
 
     //filling matrix of coefficients
@@ -931,8 +922,10 @@ MibSCutGenerator::findLowerLevelSol(double *uselessIneqs, double *lowerLevelSol,
 	addedRow.append(row);
 	//since linking vars are int, we are sure that multA2XOpt
 	//is integer.
-	value = floor(multA2XOpt[i] + 0.5);
-	addedRow.insert(i + lCols, value - multA2XMax[i]);
+        // TKR: This is no longer true, now that we have fractional separation
+	//value = floor(multA2XOpt[i] + 0.5);
+	//addedRow.insert(i + lCols, value - multA2XMax[i]);
+	addedRow.insert(i + lCols, multA2XOpt[i] - multA2XMax[i]);
 	newMatrix->appendRow(addedRow);
 	addedRow.clear();
     }
@@ -943,7 +936,9 @@ MibSCutGenerator::findLowerLevelSol(double *uselessIneqs, double *lowerLevelSol,
 	index = lColInd[i];
 	lObjVal += lObjCoeff[i] * sol[index];
     }
-    newRowUb[0] = lObjVal * lObjSense - 1;
+    newRowUb[0] = ceil(lObjVal * lObjSense - 1 - localModel_->etol_);
+
+    assert(lObjVal - newRowUb[0] >= localModel_->etol_);
 
     for(i = 0; i < lRows; i++){
 	index = lRowInd[i];
@@ -983,26 +978,7 @@ MibSCutGenerator::findLowerLevelSol(double *uselessIneqs, double *lowerLevelSol,
 
     OsiSolverInterface * nSolver;
 
-    if(feasCheckSolver == "Cbc"){
-        nSolver = new OsiCbcSolverInterface();
-    }else if (feasCheckSolver == "SYMPHONY"){
-#ifdef MIBS_HAS_SYMPHONY
-	nSolver = new OsiSymSolverInterface();
-#else
-	throw CoinError("SYMPHONY chosen as solver, but it has not been enabled",
-			"findLowerLevelSol", "MibSCutGenerator");
-#endif
-    }else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
-	nSolver = new OsiCpxSolverInterface();
-#else
-	throw CoinError("CPLEX chosen as solver, but it has not been enabled",
-			"findLowerLevelSol", "MibsBilevel");
-#endif
-    }else{
-	throw CoinError("Unknown solver chosen",
-			"findLowerLevelSol", "MibsBilevel");
-    }
+    nSolver = localModel_->createFeasCheckSolver();
 
     nSolver->loadProblem(*newMatrix, newColLb, newColUb,
 			 newObjCoeff, newRowLb, newRowUb);
@@ -1014,8 +990,7 @@ MibSCutGenerator::findLowerLevelSol(double *uselessIneqs, double *lowerLevelSol,
     remainingTime = timeLimit - localModel_->broker_->subTreeTimer().getTime();
 
     if(remainingTime <= localModel_->etol_){
-	isTimeLimReached = true;
-	localModel_->bS_->shouldPrune_ = true;
+        localModel_->setTimeLimitReached(); // YX: replace shouldPrune_ by timeout
     }
     else{
 	remainingTime = CoinMax(remainingTime, 0.00);
@@ -1027,6 +1002,7 @@ MibSCutGenerator::findLowerLevelSol(double *uselessIneqs, double *lowerLevelSol,
 #if MIBS_HAS_SYMPHONY
 	    sym_environment *env = dynamic_cast<OsiSymSolverInterface *>
 		(nSolver)->getSymphonyEnvironment();
+            sym_set_int_param(env, "use_hot_starts", FALSE);
 	    sym_set_dbl_param(env, "time_limit", remainingTime);
 	    sym_set_int_param(env, "do_primal_heuristic", FALSE);
             sym_set_int_param(env, "verbosity", -2);
@@ -1070,24 +1046,18 @@ MibSCutGenerator::findLowerLevelSol(double *uselessIneqs, double *lowerLevelSol,
         if((feasCheckSolver == "SYMPHONY") && (sym_is_time_limit_reached
 					       (dynamic_cast<OsiSymSolverInterface *>
 						(nSolver)->getSymphonyEnvironment()))){
-	    isTimeLimReached = true;
-	    localModel_->bS_->shouldPrune_ = true;
+	    localModel_->setTimeLimitReached(); // YX: replace shouldPrune_ by timeout
 	}
 	else if(nSolver->isProvenOptimal()){
 	    const double *optSol = nSolver->getColSolution();
 	    CoinDisjointCopyN(optSol, lCols, lowerLevelSol);
 	    CoinDisjointCopyN(optSol + lCols, numBinCols, uselessIneqs);
-	}
-	else{//this case should not happen when we use intersection cut for removing
-	    //the optimal solution of relaxation which satisfies integrality requirements
-	    throw CoinError("The MIP which gives the best lower-level sol, cannot be infeasible!",
-			    "findLowerLevelSol", "MibSCutGenerator");
+            //nSolver->writeLp("tmpp.lp");
+            foundSolution = true;
 	}
     }
 
     delete [] multA2XOpt;
-    delete [] multA2XLb;
-    delete [] multA2XUb;
     delete [] multA2XMax;
     delete [] optUpperSol;
     delete [] upperColLb;
@@ -1101,11 +1071,12 @@ MibSCutGenerator::findLowerLevelSol(double *uselessIneqs, double *lowerLevelSol,
     delete [] integerVars;
     delete nSolver;
     
+    return foundSolution;
 }
     
 //#############################################################################
 bool
-MibSCutGenerator::getAlphaIC(double** extRay, double* uselessIneqs,
+MibSCutGenerator::getAlphaIC(const MibSRays &extRay, double* uselessIneqs,
 			     double* lowerSolution, int numStruct, int numNonBasic,
 			     const double* lpSol, std::vector<double> &alphaVec)
 {
@@ -1181,7 +1152,7 @@ MibSCutGenerator::getAlphaIC(double** extRay, double* uselessIneqs,
     }
 
     for (i = 0; i < numNonBasic; i++){
-	memcpy(ray, extRay[i], sizeof(double) * numCols);
+	extRay.toDense(i, ray);
 	alpha = solveModelIC(uselessIneqs, ray, rhs, numNonBasic);
 	alphaVec[i] = alpha;
 	if(alpha > -1 * etol){
@@ -1255,7 +1226,7 @@ MibSCutGenerator::solveModelIC(double *uselessIneqs, double *ray, double *rhs,
 	}
     }
 
-    assert(alphaUb >= 0);
+    //assert(alphaUb >= 0);
 
     if(isUnbounded == false){
 	alpha = alphaUb;
@@ -1271,9 +1242,9 @@ MibSCutGenerator::solveModelIC(double *uselessIneqs, double *ray, double *rhs,
 }
 
 //#############################################################################
-void
-MibSCutGenerator::findLowerLevelSolWatermelonIC(double *uselessIneqs, double *lowerLevelSol,
-						double* lpSol, bool &isTimeLimReached)
+bool
+MibSCutGenerator::findLowerLevelSolImprovingDirectionIC(double *uselessIneqs, double *lowerLevelSol,
+						double* lpSol)
 {
     std::string feasCheckSolver(localModel_->MibSPar_->entry
 				(MibSParams::feasCheckSolver));
@@ -1282,15 +1253,17 @@ MibSCutGenerator::findLowerLevelSolWatermelonIC(double *uselessIneqs, double *lo
     int whichCutsLL(localModel_->MibSPar_->entry
 		    (MibSParams::whichCutsLL));
     double timeLimit(localModel_->AlpsPar()->entry(AlpsParams::timeLimit));
+    double etol(localModel_->etol_);
     double remainingTime(0.0);
+    bool foundSolution = false;
     
     OsiSolverInterface *oSolver = localModel_->solver();
     double infinity(oSolver->getInfinity());
     bool getA2G2Matrix(false), getG2Matrix(false);
-    int i, j;
-    int rowIndex(0), colIndex(0), numElements(0), pos(0), cntInt(0);
+    bool solErr(true);
+    int i;
+    int rowIndex(0), colIndex(0), cntInt(0);
     double rhs(0.0), value(0.0);
-    int numCols(localModel_->getNumCols());
     int lCols(localModel_->getLowerDim());
     int lRows(localModel_->getLowerRowNum());
     int numContCols(lRows + 2 * lCols);
@@ -1330,8 +1303,8 @@ MibSCutGenerator::findLowerLevelSolWatermelonIC(double *uselessIneqs, double *lo
 
     CoinPackedMatrix *matrixA2G2 = localModel_->getLowerConstCoefMatrix();
     
-    //filling watermelonICSolver_
-    if(!watermelonICSolver_){
+    //filling ImprovingDirectionICSolver_
+    if(!ImprovingDirectionICSolver_){
 	CoinPackedMatrix * newMatrix = new CoinPackedMatrix(false, 0, 0);
 	newMatrix->setDimensions(0, newNumCols);
 	CoinPackedMatrix *matrixG2 = localModel_->getG2Matrix();
@@ -1405,33 +1378,14 @@ MibSCutGenerator::findLowerLevelSolWatermelonIC(double *uselessIneqs, double *lo
 	    }
 	}
 
-	if(feasCheckSolver == "Cbc"){
-	    watermelonICSolver_ = new OsiCbcSolverInterface();
-	}else if (feasCheckSolver == "SYMPHONY"){
-#ifdef MIBS_HAS_SYMPHONY
-	    watermelonICSolver_ = new OsiSymSolverInterface();
-#else
-	    throw CoinError("SYMPHONY chosen as solver, but it has not been enabled",
-			    "findLowerLevelSolWatermelonIC", "MibSCutGenerator");
-#endif
-	}else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
-	    watermelonICSolver_ = new OsiCpxSolverInterface();
-#else
-	    throw CoinError("CPLEX chosen as solver, but it has not been enabled",
-			    "findLowerLevelSolWatermelonIC", "MibSCutGenerator");
-#endif
-	}else{
-	    throw CoinError("Unknown solver chosen",
-			    "findLowerLevelSolWatermelonIC", "MibSCutGenerator");
-	}
+	ImprovingDirectionICSolver_ = localModel_->createFeasCheckSolver();
 
-	watermelonICSolver_->loadProblem(*newMatrix, newColLb, newColUb,
+	ImprovingDirectionICSolver_->loadProblem(*newMatrix, newColLb, newColUb,
 					 newObjCoeff, newRowLb, newRowUb);
 
-	watermelonICSolver_->setInteger(integerVars, cntInt);
-        watermelonICSolver_->setObjSense(1); //1 min; -1 max
-        watermelonICSolver_->setHintParam(OsiDoReducePrint, true, OsiHintDo);
+	ImprovingDirectionICSolver_->setInteger(integerVars, cntInt);
+        ImprovingDirectionICSolver_->setObjSense(1); //1 min; -1 max
+        ImprovingDirectionICSolver_->setHintParam(OsiDoReducePrint, true, OsiHintDo);
 
 	delete newMatrix;
 	delete [] newRowLb;
@@ -1442,7 +1396,7 @@ MibSCutGenerator::findLowerLevelSolWatermelonIC(double *uselessIneqs, double *lo
 	delete [] integerVars;
     }
 
-    OsiSolverInterface *nSolver = watermelonICSolver_;
+    OsiSolverInterface *nSolver = ImprovingDirectionICSolver_;
 
     matrixA2G2->times(lpSol, lCoeffsTimesLpSol);
 
@@ -1463,8 +1417,10 @@ MibSCutGenerator::findLowerLevelSolWatermelonIC(double *uselessIneqs, double *lo
     for(i = 0; i < lCols; i++){
 	colIndex = lColInd[i];
 	value = lpSol[colIndex];
-	nSolver->setColLower(i, origColLb[colIndex] - value);
-	nSolver->setColUpper(i, origColUb[colIndex] - value);
+	nSolver->setColLower(i, ceil(origColLb[colIndex] - value -
+                                      localModel_->etol_));
+        nSolver->setColUpper(i, floor(origColUb[colIndex] - value +
+                                     localModel_->etol_));
     }
 
     remainingTime = timeLimit - localModel_->broker_->subTreeTimer().getTime();
@@ -1519,35 +1475,37 @@ MibSCutGenerator::findLowerLevelSolWatermelonIC(double *uselessIneqs, double *lo
 #endif
     }
 
+    //nSolver->writeLp("water");
     nSolver->branchAndBound();
 
     if(((feasCheckSolver == "SYMPHONY") && (sym_is_time_limit_reached
 					   (dynamic_cast<OsiSymSolverInterface *>
 					    (nSolver)->getSymphonyEnvironment())))
        || (timeLimit - localModel_->broker_->subTreeTimer().getTime() < 3)){
-	isTimeLimReached = true;
-	localModel_->bS_->shouldPrune_ = true;
+        localModel_->setTimeLimitReached(); // YX: replace shouldPrune_ by timeout
     }
     else if(nSolver->isProvenOptimal()){
 	const double *optSol = nSolver->getColSolution();
 	CoinDisjointCopyN(optSol, lCols, lowerLevelSol);
-	CoinDisjointCopyN(optSol + lCols, numContCols, uselessIneqs);
+      // YX: numerical issue; skip if the lowerLevelSol found is all zero
+      for(i = 0; i < lCols; i++){
+        if(fabs(lowerLevelSol[i]) > etol){
+          solErr = false;
+          break;
+        }
+      }
+      if(!solErr){
+        CoinDisjointCopyN(optSol + lCols, numContCols, uselessIneqs);
+        foundSolution = true;
     }
-    else{//this case should not happen when we use intersection cut for removing
-	//the optimal solution of relaxation which satisfies integrality requirements
-	std::cout << "iteration = " << localModel_->countIteration_ << std::endl;
-	std::cout << "remaining time = " << remainingTime << std::endl;
-	std::cout << "current time = " << timeLimit - localModel_->broker_->subTreeTimer().getTime() << std::endl;
-	throw CoinError("The MIP which is solved for watermelon IC, cannot be infeasible!",
-			"findLowerLevelSolWatermelonIC", "MibSCutGenerator");
     }
     delete [] lCoeffsTimesLpSol;
-
+    return foundSolution;
 }
 
 //#############################################################################
 bool
-MibSCutGenerator::getAlphaWatermelonIC(double** extRay, double *uselessIneqs,
+MibSCutGenerator::getAlphaImprovingDirectionIC(const MibSRays &extRay, double *uselessIneqs,
 				       double* lowerSolution, int numStruct,
 				       int numNonBasic, double* lpSol,
 				       std::vector<double> &alphaVec)
@@ -1595,11 +1553,11 @@ MibSCutGenerator::getAlphaWatermelonIC(double** extRay, double *uselessIneqs,
 
     for(i = 0; i < lRows; i++){
 	rowIndex = lRowInd[i];
-	if(origRowSense[i] == 'L'){
+	if(origRowSense[rowIndex] == 'L'){
 	    rhs[i] = origRowUb[rowIndex] + 1 - G2TimeslSol[i] -
 		lCoeffsTimesLpSol[i];
 	}
-	else if(origRowSense[i] == 'G'){
+	else if(origRowSense[rowIndex] == 'G'){
 	    rhs[i] = -1 * origRowLb[rowIndex] + 1 - G2TimeslSol[i] -
 		lCoeffsTimesLpSol[i];
 	}
@@ -1625,7 +1583,7 @@ MibSCutGenerator::getAlphaWatermelonIC(double** extRay, double *uselessIneqs,
     }
 	
     for(i = 0; i < numNonBasic; i++){
-	memcpy(ray, extRay[i], sizeof(double) * numCols);
+	extRay.toDense(i, ray);
 	matrixA2G2->times(ray, lCoeffsTimesRay);
 	CoinDisjointCopyN(lCoeffsTimesRay, lRows, coeff);
 	for(j = 0; j < lCols; j++){
@@ -1697,7 +1655,7 @@ MibSCutGenerator::storeBestSolHypercubeIC(const double* lpSol,
     
     OsiSolverInterface * oSolver = localModel_->solver();
     MibSBilevel *bS = localModel_->bS_;
-    int i(0), j(0), k(0);
+    int i(0), j(0), k(0), index(0);
     int lpStat;
     bool isUBProvenOptimal(true);
     int numCols(oSolver->getNumCols());
@@ -1705,8 +1663,9 @@ MibSCutGenerator::storeBestSolHypercubeIC(const double* lpSol,
     int lN(localModel_->getLowerDim());
     int truncLN(localModel_->getTruncLowerDim());
     double objVal(0.0);
-    double startTimeUB(0.0);
-    int * fixedInd = localModel_->getFixedInd();
+    //double startTimeUB(0.0);
+    int * varType = localModel_->getVarType();
+    int * uColInd = localModel_->getUpperColInd();
     
     int useLinkingSolutionPool(localModel_->MibSPar_->entry
 		   (MibSParams::useLinkingSolutionPool));
@@ -1714,9 +1673,10 @@ MibSCutGenerator::storeBestSolHypercubeIC(const double* lpSol,
     double *valuesUB = new double[uN + lN];
 
     std::vector<double> linkSol;
-    for(i = 0; i < uN + lN; i++){
-	if(fixedInd[i] == 1){
-	    linkSol.push_back(lpSol[i]);
+    for(i = 0; i < uN; i++){
+      index = uColInd[i];
+      if(varType[index] == MibSVarLinking){
+        linkSol.push_back(lpSol[index]);
 	}
     }
 
@@ -1738,7 +1698,7 @@ MibSCutGenerator::storeBestSolHypercubeIC(const double* lpSol,
 
     int numDecomposedProbs(1);
 
-    if((numScenarios > 1) && (useUBDecompose == true) && (localModel_->sizeFixedInd_ == uN)){
+    if((numScenarios > 1) && (useUBDecompose == true) && (localModel_->sizeLinkVars_ == uN)){
       numDecomposedProbs = numScenarios;
       const double *relaxSol = oSolver->getColSolution();
       const double * uObjCoeffs(oSolver->getObjCoefficients());
@@ -1799,7 +1759,7 @@ MibSCutGenerator::storeBestSolHypercubeIC(const double* lpSol,
 
       if(remainingTime <= localModel_->etol_){
 	isTimeLimReached = true;
-	bS->shouldPrune_ = true;
+        localModel_->setTimeLimitReached(); // YX: replace shouldPrune_ by timeout
 	break;
       }
       else{
@@ -1815,7 +1775,7 @@ MibSCutGenerator::storeBestSolHypercubeIC(const double* lpSol,
 
 	    sym_environment *env = dynamic_cast<OsiSymSolverInterface *>
 		(UBSolver)->getSymphonyEnvironment();
-	    //Always uncomment for debugging!!
+            sym_set_int_param(env, "use_hot_starts", FALSE);
 	    sym_set_dbl_param(env, "time_limit", remainingTime);
 	    sym_set_int_param(env, "do_primal_heuristic", FALSE);
 	    sym_set_int_param(env, "verbosity", -2);
@@ -1856,9 +1816,11 @@ MibSCutGenerator::storeBestSolHypercubeIC(const double* lpSol,
 #endif
 	}
 
-	startTimeUB = localModel_->broker_->subTreeTimer().getTime(); 
+	//startTimeUB = localModel_->broker_->subTreeTimer().getTime(); 
         UBSolver->branchAndBound();
-        localModel_->timerUB_ += localModel_->broker_->subTreeTimer().getTime() - startTimeUB;
+        //This time is being double-counted, since it is also included in cut
+        //generation
+        //localModel_->timerUB_ += localModel_->broker_->subTreeTimer().getTime() - startTimeUB;
         localModel_->counterUB_ ++;
 
 	if(feasCheckSolver == "SYMPHONY"){
@@ -1866,7 +1828,7 @@ MibSCutGenerator::storeBestSolHypercubeIC(const double* lpSol,
 	    if(sym_is_time_limit_reached(dynamic_cast<OsiSymSolverInterface *>
 					 (UBSolver)->getSymphonyEnvironment())){
 		isTimeLimReached = true;
-		bS->shouldPrune_ = true;
+		localModel_->setTimeLimitReached(); // YX: replace shouldPrune_ by timeout
 		break;
 	    }
 #endif
@@ -1880,7 +1842,7 @@ MibSCutGenerator::storeBestSolHypercubeIC(const double* lpSol,
 	    if((lpStat == CPXMIP_TIME_LIM_FEAS) ||
 	       (lpStat == CPXMIP_TIME_LIM_INFEAS)){
 		isTimeLimReached = true;
-		bS->shouldPrune_ = true;
+		localModel_->setTimeLimitReached(); // YX: replace shouldPrune_ by timeout
 	        break;
 	    }
 #endif
@@ -1971,7 +1933,7 @@ MibSCutGenerator::storeBestSolHypercubeICParallel(const double* lpSol,
 
   OsiSolverInterface * oSolver = localModel_->solver();
   MibSBilevel *bS = localModel_->bS_;
-  int i(0), j(0), k(0);
+  int i(0), j(0), k(0), index(0);
   int lpStat;
   bool isUBProvenOptimal(true);
   int numCols(oSolver->getNumCols());
@@ -1980,7 +1942,8 @@ MibSCutGenerator::storeBestSolHypercubeICParallel(const double* lpSol,
   int truncLN(localModel_->getTruncLowerDim());
   double objVal(0.0);
   double startTimeUB(0.0);
-  int * fixedInd = localModel_->getFixedInd();
+  int * varType = localModel_->getVarType();
+  int * uColInd = localModel_->getUpperColInd();
 
   int useLinkingSolutionPool(localModel_->MibSPar_->entry
 			     (MibSParams::useLinkingSolutionPool));
@@ -1988,9 +1951,10 @@ MibSCutGenerator::storeBestSolHypercubeICParallel(const double* lpSol,
   double *valuesUB = new double[uN + lN];
 
   std::vector<double> linkSol;
-  for(i = 0; i < uN + lN; i++){
-    if(fixedInd[i] == 1){
-      linkSol.push_back(lpSol[i]);
+  for(i = 0; i < uN; i++){
+    index = uColInd[i];
+    if(varType[index] == MibSVarLinking){
+      linkSol.push_back(lpSol[index]);
     }
   }
 
@@ -2011,7 +1975,7 @@ MibSCutGenerator::storeBestSolHypercubeICParallel(const double* lpSol,
 
   int numDecomposedProbs(1);
 
-  if((numScenarios > 1) && (useUBDecompose == true) && (localModel_->sizeFixedInd_ == uN)){
+  if((numScenarios > 1) && (useUBDecompose == true) && (localModel_->sizeLinkVars_ == uN)){
     numDecomposedProbs = numScenarios;
     const double *relaxSol = oSolver->getColSolution();
     const double * uObjCoeffs(oSolver->getObjCoefficients());
@@ -2028,7 +1992,7 @@ MibSCutGenerator::storeBestSolHypercubeICParallel(const double* lpSol,
 
     if(remainingTime <= localModel_->etol_){
       isTimeLimReached = true;
-      bS->shouldPrune_ = true;
+      localModel_->setTimeLimitReached(); // YX: replace shouldPrune_ by timeout
       goto TERM_STOREBESTSOLHypercubeICPARAL;
     }
     if(numDecomposedProbs == 1){
@@ -2082,7 +2046,7 @@ MibSCutGenerator::storeBestSolHypercubeICParallel(const double* lpSol,
 
     if(remainingTime <= localModel_->etol_){
       isTimeLimReached = true;
-      bS->shouldPrune_ = true;
+      localModel_->setTimeLimitReached(); // YX: replace shouldPrune_ by timeout
       goto TERM_STOREBESTSOLHypercubeICPARAL;
     }
     
@@ -2157,7 +2121,7 @@ MibSCutGenerator::storeBestSolHypercubeICParallel(const double* lpSol,
       if(sym_is_time_limit_reached(dynamic_cast<OsiSymSolverInterface *>
 				   (UBSolverVec[i])->getSymphonyEnvironment())){
 	isTimeLimReached = true;
-        bS->shouldPrune_ = true;
+        localModel_->setTimeLimitReached(); // YX: replace shouldPrune_ by timeout
         goto TERM_STOREBESTSOLHypercubeICPARAL; 
       }
 #endif
@@ -2171,7 +2135,7 @@ MibSCutGenerator::storeBestSolHypercubeICParallel(const double* lpSol,
       if((lpStat == CPXMIP_TIME_LIM_FEAS) ||
 	 (lpStat == CPXMIP_TIME_LIM_INFEAS)){
 	isTimeLimReached = true;
-	bS->shouldPrune_ = true;
+	localModel_->setTimeLimitReached(); // YX: replace shouldPrune_ by timeout
 	goto TERM_STOREBESTSOLHypercubeICPARAL; 
       }
 #endif
@@ -2246,21 +2210,37 @@ MibSCutGenerator::storeBestSolHypercubeICParallel(const double* lpSol,
 
 //#############################################################################
 void
-MibSCutGenerator::getAlphaHypercubeIC(double** extRay, int numStruct, int numNonBasic,
+MibSCutGenerator::getAlphaHypercubeIC(const MibSRays &extRay, int numStruct, int numNonBasic,
 				      std::vector<double> &alphaVec)
 {
-    int * fixedInd = localModel_->getFixedInd();
+    int * varType = localModel_->getVarType();
     double etol(localModel_->etol_);
 
-    int i(0), j(0);
+    int i(0), j(0), k(0);
     int mult(0);
     double coeff(0.0), tmp(0.0);
+    int numSupport(extRay.getNumSupport());
+    const int *support = extRay.getSupport();
+    const double *rayValues = NULL;
 
+    // Only the basic structural variables and the variable a ray belongs to
+    // have nonzero entries in the ray
     for(i = 0; i < numNonBasic; i++){
 	alphaVec[i] = -1;
-	for(j = 0; j < numStruct; j++){
-	    if(fixedInd[j] == 1){
-		coeff = extRay[i][j];
+	rayValues = extRay.getSupportValues(i);
+	for(k = 0; k <= numSupport; k++){
+	    if(k < numSupport){
+		j = support[k];
+		coeff = rayValues[k];
+	    }
+	    else{
+		j = extRay.getOwnIndex(i);
+		if(j < 0){
+		    break;
+		}
+		coeff = extRay.getOwnValue(i);
+	    }
+	    if(varType[j] == MibSVarLinking){
 	        if(coeff > etol){
 		    mult = 1;
 		}
@@ -2304,7 +2284,7 @@ MibSCutGenerator::storeBestSolTenderIC(const double* lpSol, double optLowerObj)
     int * uColIndices = localModel_->getUpperColInd();
     int * lColIndices = localModel_->getLowerColInd();
     int * lRowIndices = localModel_->getLowerRowInd();
-    int * fixedInd = localModel_->getFixedInd();
+    int * varType = localModel_->getVarType();
     const double * uObjCoeffs = oSolver->getObjCoefficients();
     double * lObjCoeffs = localModel_->getLowerObjCoeffs();
     double * colUb = new double[numCols];
@@ -2410,7 +2390,7 @@ MibSCutGenerator::storeBestSolTenderIC(const double* lpSol, double optLowerObj)
 	    cnt++;
 	    indexRow = lRowIndices[i];
 	    for(j = 0; j < numCols; j++){
-		if(fixedInd[j] == 1){
+		if(varType[j] == MibSVarLinking){
 		    tmp =  matrix->getCoefficient(indexRow, j);
 		    row.insert(j, tmp);
 		    rowLb[origNumRows+cnt] += tmp * lpSol[j];
@@ -2469,7 +2449,7 @@ MibSCutGenerator::storeBestSolTenderIC(const double* lpSol, double optLowerObj)
 
 //#############################################################################
 void
-MibSCutGenerator::getAlphaTenderIC(double** extRay, int numNonBasic,
+MibSCutGenerator::getAlphaTenderIC(const MibSRays &extRay, int numNonBasic,
 				   std::vector<double> &alphaVec)
 {
     OsiSolverInterface * hSolver = localModel_->solver();
@@ -2481,7 +2461,7 @@ MibSCutGenerator::getAlphaTenderIC(double** extRay, int numNonBasic,
     double etol(localModel_->etol_);
     int * uColIndices = localModel_->getUpperColInd();
     int * lRowIndices = localModel_->getLowerRowInd();
-    int * fixedInd = localModel_->getFixedInd();
+    int * varType = localModel_->getVarType();
 
     int withULVarSize(0);
     int * withULVar = new int[lRows]();
@@ -2504,16 +2484,19 @@ MibSCutGenerator::getAlphaTenderIC(double** extRay, int numNonBasic,
 	}
     }
 
+    double * ray = new double[numCols];
+
     for(i = 0; i < numNonBasic; i++){
 	alphaVec[i] = -1;
+	extRay.toDense(i, ray);
 	for(j = 0; j < lRows; j++){
 	    if(withULVar[j] == 1){
 		indexRow = lRowIndices[j];
 		coeff = 0;
 		for(k = 0; k < numCols; k++){
-		    if(fixedInd[k] == 1){
+		    if(varType[k] == MibSVarLinking){
 			tmp =  matrix->getCoefficient(indexRow, k);
-			coeff += tmp * extRay[i][k];
+			coeff += tmp * ray[k];
 		    }
 		}
 		if(coeff > etol){
@@ -2535,6 +2518,7 @@ MibSCutGenerator::getAlphaTenderIC(double** extRay, int numNonBasic,
 	}
     }
 
+    delete [] ray;
     delete [] withULVar;
 }
 
@@ -2546,9 +2530,6 @@ MibSCutGenerator::boundCuts(BcpsConstraintPool &conPool, double *passedObjCoeffs
     /* Derive a bound on the lower level objective function value */
     bool boundCutOptimal
       = localModel_->MibSPar_->entry(MibSParams::boundCutOptimal);
-
-    bool boundCutRelaxUpper
-      = localModel_->MibSPar_->entry(MibSParams::boundCutRelaxUpper);
 
       //parametric or non-parametric
     int boundCutOptimalType =
@@ -2624,7 +2605,7 @@ MibSCutGenerator::boundCuts(BcpsConstraintPool &conPool, double *passedObjCoeffs
     }
 
     int numCuts(0);
-    double objval = -1 * infinity;
+    //double objval = -1 * infinity;
     double lower_objval = -1 * infinity;
     char * colType = new char[tCols];
 
@@ -2647,30 +2628,30 @@ MibSCutGenerator::boundCuts(BcpsConstraintPool &conPool, double *passedObjCoeffs
 	boundModel->MibSPar()->setEntry(MibSParams::useBoundCut, false);
 	if(passedObjCoeffs != NULL){
 	    boundModel->MibSPar()->setEntry(MibSParams::branchStrategy, MibSBranchingStrategyLinking);
-	    boundModel->MibSPar()->setEntry(MibSParams::useBendersCut, PARAM_OFF);
-	    boundModel->MibSPar()->setEntry(MibSParams::useGeneralNoGoodCut, PARAM_OFF);
-	    boundModel->MibSPar()->setEntry(MibSParams::useTypeIC, PARAM_OFF);
-	    boundModel->MibSPar()->setEntry(MibSParams::useTypeWatermelon, PARAM_OFF);
-	    boundModel->MibSPar()->setEntry(MibSParams::useTypeHypercubeIC, PARAM_OFF);
-	    boundModel->MibSPar()->setEntry(MibSParams::useTypeTenderIC, PARAM_OFF);
-	    boundModel->MibSPar()->setEntry(MibSParams::useTypeHybridIC, PARAM_OFF);
-	    boundModel->MibSPar()->setEntry(MibSParams::useIncObjCut, PARAM_OFF);
+	    boundModel->MibSPar()->setEntry(MibSParams::useBendersInterdictionCut, PARAM_OFF);
+	    boundModel->MibSPar()->setEntry(MibSParams::useGeneralizedNoGoodCut, PARAM_OFF);
+	    boundModel->MibSPar()->setEntry(MibSParams::useImprovingSolutionIC, PARAM_OFF);
+	    boundModel->MibSPar()->setEntry(MibSParams::useImprovingDirectionIC, PARAM_OFF);
+	    boundModel->MibSPar()->setEntry(MibSParams::useHypercubeIC, PARAM_OFF);
+	    boundModel->MibSPar()->setEntry(MibSParams::useTenderIC, PARAM_OFF);
+	    boundModel->MibSPar()->setEntry(MibSParams::useHybridIC, PARAM_OFF);
+	    boundModel->MibSPar()->setEntry(MibSParams::useBendersBinaryCut, PARAM_OFF);
 	    boundModel->MibSPar()->setEntry(MibSParams::bilevelCutTypes, -1);
-	    boundModel->MibSPar()->setEntry(MibSParams::usePureIntegerCut, PARAM_OFF);
+	    boundModel->MibSPar()->setEntry(MibSParams::useIntegerNoGoodCut, PARAM_OFF);
 	    boundModel->MibSPar()->setEntry(MibSParams::useNewPureIntCut, false);
 	}
 	else{
 	  //sahar: these ones should be modified
 	    boundModel->MibSPar()->setEntry(MibSParams::branchStrategy, MibSBranchingStrategyLinking);
-	    boundModel->MibSPar()->setEntry(MibSParams::useBendersCut, PARAM_ON);
-	    boundModel->MibSPar()->setEntry(MibSParams::useGeneralNoGoodCut, PARAM_OFF);
-	    boundModel->MibSPar()->setEntry(MibSParams::useTypeIC, PARAM_OFF);
-	    boundModel->MibSPar()->setEntry(MibSParams::useTypeWatermelon, PARAM_OFF);
-	    boundModel->MibSPar()->setEntry(MibSParams::useTypeHypercubeIC, PARAM_OFF);
-	    boundModel->MibSPar()->setEntry(MibSParams::useTypeTenderIC, PARAM_OFF);
-	    boundModel->MibSPar()->setEntry(MibSParams::useTypeHybridIC, PARAM_OFF);
-	    boundModel->MibSPar()->setEntry(MibSParams::useIncObjCut, PARAM_OFF);
-	    boundModel->MibSPar()->setEntry(MibSParams::usePureIntegerCut, PARAM_OFF);
+	    boundModel->MibSPar()->setEntry(MibSParams::useBendersInterdictionCut, PARAM_ON);
+	    boundModel->MibSPar()->setEntry(MibSParams::useGeneralizedNoGoodCut, PARAM_OFF);
+	    boundModel->MibSPar()->setEntry(MibSParams::useImprovingSolutionIC, PARAM_OFF);
+	    boundModel->MibSPar()->setEntry(MibSParams::useImprovingDirectionIC, PARAM_OFF);
+	    boundModel->MibSPar()->setEntry(MibSParams::useHypercubeIC, PARAM_OFF);
+	    boundModel->MibSPar()->setEntry(MibSParams::useTenderIC, PARAM_OFF);
+	    boundModel->MibSPar()->setEntry(MibSParams::useHybridIC, PARAM_OFF);
+	    boundModel->MibSPar()->setEntry(MibSParams::useBendersBinaryCut, PARAM_OFF);
+	    boundModel->MibSPar()->setEntry(MibSParams::useIntegerNoGoodCut, PARAM_OFF);
 	    boundModel->MibSPar()->setEntry(MibSParams::useNewPureIntCut, false);
 	    if(boundCutOptimalType == MibSBoundCutOptimalTypeParametric){
 	      boundModel->AlpsPar()->setEntry(AlpsParams::deletePrunedNodes, true);
@@ -2719,7 +2700,7 @@ MibSCutGenerator::boundCuts(BcpsConstraintPool &conPool, double *passedObjCoeffs
 
 	int argc = 1;
 	char** argv = new char* [1];
-	argv[0] = (char *) "mibs";
+	argv[0] = const_cast<char *>("mibs");
 
 #ifdef  MIBS_HAS_MPI
 	AlpsKnowledgeBrokerMPI broker(argc, argv, *boundModel);
@@ -2729,9 +2710,9 @@ MibSCutGenerator::boundCuts(BcpsConstraintPool &conPool, double *passedObjCoeffs
 
 	broker.search(boundModel);
 
-	if (boundModel->getNumSolutions() > 0){
-	    double *solution = boundModel->incumbent();
-	}
+	//if (boundModel->getNumSolutions() > 0){
+	//    double *solution = boundModel->incumbent();
+	//}
 
 	broker.printBestSolution();
 	if(broker.getSolStatus() == AlpsExitStatusInfeasible){
@@ -2836,7 +2817,7 @@ MibSCutGenerator::boundCuts(BcpsConstraintPool &conPool, double *passedObjCoeffs
 
 	   int argc1 = 1;
 	   char** argv1 = new char* [1];
-	   argv1[0] = (char *) "mibs";
+	   argv1[0] = const_cast<char *>("mibs");
 
 #ifdef  MIBS_HAS_MPI
 	   AlpsKnowledgeBrokerMPI Newbroker(argc1, argv1, NewboundModel);
@@ -2845,7 +2826,7 @@ MibSCutGenerator::boundCuts(BcpsConstraintPool &conPool, double *passedObjCoeffs
 #endif
 
 	   NewboundModel.MibSPar()->setEntry(MibSParams::bilevelCutTypes, 1);
-	   NewboundModel.MibSPar()->setEntry(MibSParams::useBendersCut, PARAM_ON);
+	   NewboundModel.MibSPar()->setEntry(MibSParams::useBendersInterdictionCut, PARAM_ON);
 
 	   NewboundModel.MibSPar()->setEntry(MibSParams::useLowerObjHeuristic, false);
 	   NewboundModel.MibSPar()->setEntry(MibSParams::useObjCutHeuristic, false);
@@ -2856,7 +2837,7 @@ MibSCutGenerator::boundCuts(BcpsConstraintPool &conPool, double *passedObjCoeffs
 
 	   Newbroker.printBestSolution();
 	   if (NewboundModel.getNumSolutions() > 0){
-	       objval = NewboundModel.getKnowledgeBroker()->getBestQuality();
+               //objval = NewboundModel.getKnowledgeBroker()->getBestQuality();
 #if 0
 	       double objval1(boundModel.getKnowledgeBroker()->getBestQuality());
 	       std::cout<<"obj="<<objval1<<std::endl;
@@ -2931,8 +2912,6 @@ MibSCutGenerator::findLeafNodes(AlpsTreeNode *node, int *numStoredCuts,
   assert(node);
 
   int i(0), j(0), k(0);
-  int tmp(0);
-  double etol(localModel_->etol_);
   int numChildren = node->getNumChildren();
 
 
@@ -2951,8 +2930,6 @@ MibSCutGenerator::findLeafNodes(AlpsTreeNode *node, int *numStoredCuts,
 		    localModel_->getLowerDim());
     BlisNodeDesc* pathDesc = NULL;
     BlisConstraint *aCon = NULL;
-    double *varHardLB = NULL;
-    double *varHardUB = NULL;
     MibSTreeNode *tmpMibsNode = NULL;
     std::vector<AlpsTreeNode *> leafToRootPath;
     double *startColLB = new double[numCoreVars];
@@ -2974,8 +2951,6 @@ MibSCutGenerator::findLeafNodes(AlpsTreeNode *node, int *numStoredCuts,
     for(i = static_cast<int> (leafToRootPath.size() - 1); i > -1; --i){
       pathDesc = dynamic_cast<BlisNodeDesc*>((leafToRootPath.at(i))->getDesc());
 
-      varHardLB = pathDesc->getVars()->lbHard.entries;
-      varHardUB = pathDesc->getVars()->ubHard.entries;
       numModify = pathDesc->getVars()->lbHard.numModify;
       for(k = 0; k < numModify; ++k){
 	index = pathDesc->getVars()->lbHard.posModify[k];
@@ -3009,7 +2984,7 @@ MibSCutGenerator::findLeafNodes(AlpsTreeNode *node, int *numStoredCuts,
       nodeIndex = tmpMibsNode->getIndex();
       if(tmpMibsNode->getIsCutStored() == true){ 
 	if(tmpInt > 0){
-	  numAllGenCut = sourceNode.size();
+           numAllGenCut = (int) sourceNode.size();
 	  for(k = 0; k < numAllGenCut; k++){
 	    if(sourceNode[k] == nodeIndex){
 	      pos = k;
@@ -3107,13 +3082,14 @@ MibSCutGenerator::solveLeafNode(int leafNodeIndex, bool *isTimeLimReached)
   int numRows(0);
   double lObjSense(localModel_->getLowerObjSense());
 
-  bool isLinkFixed(true), isBoundChanged(false);
+  bool isLinkFixed(true);
+  //bool isBoundChanged(false);
   std::vector<double> linkSol;
 
   double *lObjCoeffs = localModel_->getLowerObjCoeffs();
   int *uColInd = localModel_->getUpperColInd();
   int *lColInd = localModel_->getLowerColInd();
-  int *fixedInd = localModel_->getFixedInd();
+  int *varType = localModel_->getVarType();
 
   double *leafColLb = new double[numCols];
   double *leafColUb = new double[numCols];
@@ -3148,11 +3124,11 @@ MibSCutGenerator::solveLeafNode(int leafNodeIndex, bool *isTimeLimReached)
   for(i = 0; i < numCols; i++){
     if(colLb[i] - leafColLb[i] > etol){
       newColLb[i] = colLb[i];
-      isBoundChanged = true;
+      //isBoundChanged = true;
     }
     if(leafColUb[i] - colUb[i] > etol){
       newColUb[i] = colUb[i];
-      isBoundChanged = true;
+      //isBoundChanged = true;
     }
     if(newColLb[i] - newColUb[i] > etol){
       bound = infinity;
@@ -3163,7 +3139,7 @@ MibSCutGenerator::solveLeafNode(int leafNodeIndex, bool *isTimeLimReached)
   memcpy(upperSol, newColLb, sizeof(double) * numCols);
   for(i = 0; i < uCols; i++){
       index = uColInd[i];
-      if(fixedInd[index] == 1){
+      if(varType[index] == MibSVarLinking){
 	  if(fabs(newColLb[index] - newColUb[index]) <= etol){
 	      value = floor(newColLb[index] + 0.5);
 	      linkSol.push_back(floor(value));
@@ -3277,26 +3253,7 @@ MibSCutGenerator::solveLeafNode(int leafNodeIndex, bool *isTimeLimReached)
     CoinDisjointCopyN(origRowUb, numRows, rowUbUB);
     
     OsiSolverInterface *UBSolver;
-    if (feasCheckSolver == "Cbc"){
-      UBSolver = new OsiCbcSolverInterface();
-    }else if (feasCheckSolver == "SYMPHONY"){
-#ifdef MIBS_HAS_SYMPHONY
-      UBSolver = new OsiSymSolverInterface();
-#else
-      throw CoinError("SYMPHONY chosen as solver, but it has not been enabled",
-		      "solveLeafNode", "MibSCutGenerator");
-#endif
-    }else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
-      UBSolver = new OsiCpxSolverInterface();
-#else
-      throw CoinError("CPLEX chosen as solver, but it has not been enabled",
-		      "solveLeafNode", "MibSCutGenerator");
-#endif
-    }else{
-      throw CoinError("Unknown solver chosen",
-		      "solveLeafNode", "MibSCutGenerator");
-    }
+    UBSolver = localModel_->createFeasCheckSolver();
     
     CoinPackedVector row;
     double *objCoeffs = new double[numCols];
@@ -3374,26 +3331,7 @@ MibSCutGenerator::solveLeafNode(int leafNodeIndex, bool *isTimeLimReached)
     if(relaxType == MibSRelaxTypeParamBoundCutMIP){
 
       OsiSolverInterface *relaxSolver;
-      if (feasCheckSolver == "Cbc"){
-	relaxSolver = new OsiCbcSolverInterface();
-      }else if (feasCheckSolver == "SYMPHONY"){
-#ifdef MIBS_HAS_SYMPHONY
-	relaxSolver = new OsiSymSolverInterface();
-#else
-	throw CoinError("SYMPHONY chosen as solver, but it has not been enabled",
-			"solveLeafNode", "MibSCutGenerator");
-#endif
-      }else if (feasCheckSolver == "CPLEX"){
-	#ifdef MIBS_HAS_CPLEX
-	relaxSolver = new OsiCpxSolverInterface();
-#else
-	throw CoinError("CPLEX chosen as solver, but it has not been enabled",
-			"solveLeafNode", "MibSCutGenerator");
-#endif
-      }else{
-	throw CoinError("Unknown solver chosen",
-			"solveLeafNode", "MibSCutGenerator");
-      }
+      relaxSolver = localModel_->createFeasCheckSolver();
 
       relaxSolver->loadProblem(*newMatrix, newColLb, newColUb,
 			       objCoeffs, rowLb, rowUb);
@@ -3487,8 +3425,6 @@ MibSCutGenerator::getLeafConst(int nodeIndex,int &numRows, std::vector<double> &
 			       std::vector<double> &rowUb)
 {
   
-  OsiSolverInterface *hSolver = localModel_->getSolver();    
-
   int i(0), j(0);
   int rowIndex(0), rowStart(0), rowEnd(0);
   int numCols(localModel_->getUpperDim() + localModel_->getLowerDim());
@@ -3553,6 +3489,7 @@ MibSCutGenerator::solveMips(OsiSolverInterface * mipSolver)
 #if MIBS_HAS_SYMPHONY
         sym_environment *env = dynamic_cast<OsiSymSolverInterface *>
 	  (mipSolver)->getSymphonyEnvironment();
+        sym_set_int_param(env, "use_hot_starts", FALSE);
 	sym_set_dbl_param(env, "time_limit", remainingTime);
 	sym_set_int_param(env, "do_primal_heuristic", FALSE);
 	sym_set_int_param(env, "verbosity", -2);
@@ -3596,12 +3533,9 @@ MibSCutGenerator::solveMips(OsiSolverInterface * mipSolver)
   
 //#############################################################################
 int
-MibSCutGenerator::generalNoGoodCut(BcpsConstraintPool &conPool)
+MibSCutGenerator::generalizedNoGoodCut(BcpsConstraintPool &conPool)
 {
 
-    /** Add specialized bilevel feasibility cuts, as appropriate **/
-
-    //std::cout << "Generating No-Good Cuts." << std::endl;
     int useLinkingSolutionPool(localModel_->MibSPar_->entry
 		   (MibSParams::useLinkingSolutionPool));
 
@@ -3616,7 +3550,7 @@ MibSCutGenerator::generalNoGoodCut(BcpsConstraintPool &conPool)
     const double * sol = solver->getColSolution();
     int uN(localModel_->upperDim_);
     int * upperColInd = localModel_->getUpperColInd();
-    int * fixedInd = localModel_->getFixedInd();
+    int * varType = localModel_->getVarType();
 
     int i(0), index(0);
     double cutub(- 1.0);
@@ -3628,6 +3562,12 @@ MibSCutGenerator::generalNoGoodCut(BcpsConstraintPool &conPool)
 
     bool shouldFindBestSol(true);
 
+    if ((useLinkingSolutionPool == PARAM_ON &&
+         bS->tagInSeenLinkingPool_ == MibSLinkingPoolTagIsNotSet) ||
+        (useLinkingSolutionPool != PARAM_ON && bS->isLowerSolved_ == false)){
+       goto TERM_GENERALNOGOOD;
+    }
+    
     if(((useLinkingSolutionPool != PARAM_ON) && ((bS->isUBSolved_ == true) ||
 				     ((bS->isLowerSolved_ == true) &&
 				      (bS->isProvenOptimal_ == false)))) ||
@@ -3649,7 +3589,7 @@ MibSCutGenerator::generalNoGoodCut(BcpsConstraintPool &conPool)
 
     for(i = 0; i < uN; i++){
 	index = upperColInd[i];
-	if(fixedInd[index] == 1){
+	if(varType[index] == MibSVarLinking){
 	    indexList.push_back(index);
 	    if(sol[index] > etol){
 		valsList.push_back(1.0);
@@ -5129,18 +5069,13 @@ MibSCutGenerator::interdictionCuts(BcpsConstraintPool &conPool)
 
   /** Add specialized bilevel feasibility cuts, as appropriate **/
 
-  //std::cout << "Generating MIPINT Cuts." << std::endl;
-
   OsiSolverInterface * solver = localModel_->solver();
   MibSBilevel *bS = localModel_->bS_;
 
-  int useBendersCut = 
-     localModel_->MibSPar_->entry(MibSParams::useBendersCut);
+  int useBendersInterdictionCut = 
+     localModel_->MibSPar_->entry(MibSParams::useBendersInterdictionCut);
 
   int numCuts(0);
-  int lN(localModel_->getLowerDim());
-  int * lowerColInd = localModel_->getLowerColInd();
-  double * lObjCoeffs = localModel_->getLowerObjCoeffs();
   int uN(localModel_->upperDim_);
   std::vector<int> indexList;
   std::vector<double> valsList;
@@ -5148,8 +5083,6 @@ MibSCutGenerator::interdictionCuts(BcpsConstraintPool &conPool)
   double cutlb(- solver->getInfinity());
 
   if (bS->isUpperIntegral_){
-     MibSTreeNode * node = 
-	dynamic_cast<MibSTreeNode *>(localModel_->activeNode_); 
      double etol(localModel_->etol_);
      const double * sol = solver->getColSolution();
      int * upperColInd = localModel_->getUpperColInd();
@@ -5210,7 +5143,7 @@ MibSCutGenerator::interdictionCuts(BcpsConstraintPool &conPool)
   numCuts += addCut(conPool, cutlb, cutub, indexList, valsList, false);
 #endif
 
-  if (useBendersCut){
+  if (useBendersInterdictionCut){
       numCuts += bendersInterdictionMultipleCuts(conPool);
   }
 
@@ -5220,43 +5153,68 @@ MibSCutGenerator::interdictionCuts(BcpsConstraintPool &conPool)
 
 //#############################################################################
 int
-MibSCutGenerator::generalWeakIncObjCutCurrent(BcpsConstraintPool &conPool)
+MibSCutGenerator::bendersBinaryCut(BcpsConstraintPool &conPool)
 {
     bool allowRemoveCut(localModel_->MibSPar_->entry
 			(MibSParams::allowRemoveCut));
     
     OsiSolverInterface *solver = localModel_->solver();
-    int i;
-    int index(0);
-    int numCuts(0);
+    int i(0), index(0), numCuts(0);
     double cutub(0.0), cutlb(-solver->getInfinity()), bigM(0.0);
-    double lObjVal(localModel_->bS_->objValVec_[0]);
-    //double bigM(10000);
+    double lObjVal(localModel_->bS_->getStoredLowerObjVal());
     double etol(localModel_->etol_);
     int uN(localModel_->getUpperDim());
     int lN(localModel_->getLowerDim());
-    int *fixedInd(localModel_->getFixedInd());
+    int *varType(localModel_->getVarType());
     int *upperColInd(localModel_->getUpperColInd());
     int *lowerColInd(localModel_->getLowerColInd());
     double *lObjCoeffs(localModel_->getLowerObjCoeffs());
     double lowerObjSense(localModel_->getLowerObjSense());
     const double *sol(solver->getColSolution());
 
+    int useLinkingSolutionPool(localModel_->MibSPar_->entry
+		   (MibSParams::useLinkingSolutionPool));
+
+    MibSBilevel *bS = localModel_->bS_;
+
     std::vector<int> indexList;
     std::vector<double> valsList;
 
-    if(!isBigMIncObjSet_){
-    bigMIncObj_ = findBigMIncObjCut();
-    isBigMIncObjSet_ = true;
+    if ((useLinkingSolutionPool == PARAM_ON &&
+         bS->tagInSeenLinkingPool_ == MibSLinkingPoolTagIsNotSet) ||
+        (useLinkingSolutionPool != PARAM_ON && bS->isLowerSolved_ == false)){
+       goto TERM_BENDBIN;
     }
 
-    bigM = bigMIncObj_ - lObjVal + 1;
+    if(!isBigMBendBinSet_){
+      isBigMBendBinSet_ = findBigMBendersBinaryCut(bigMBendBin_);
+      // YX: turn off the cut if bigM is not found
+      if(!isBigMBendBinSet_){
+        std::cout << "Warning: an error occurred when solving the bigM problem; ";
+        std::cout << "Benders binary cut generator will be turned off.";
+        std::cout << std::endl;
+        localModel_->MibSPar_->setEntry(MibSParams::useBendersBinaryCut, PARAM_OFF);
+        goto TERM_BENDBIN;
+      }
+    }
+
+    bigM = bigMBendBin_ - lObjVal + 1;
 
     for(i = 0; i < uN; i++){
 	index = upperColInd[i];
-	if((fixedInd[index] == 1) && (sol[index] < etol)){
+	if (varType[index] == MibSVarLinking){
+           if (sol[index] < etol){
+               if (localModel_->colSignsA2_[i] != MibSModel::colSignPositive){
 	    indexList.push_back(index);
 	    valsList.push_back(-bigM);
+	}
+           } else {
+               if (localModel_->colSignsA2_[i] != MibSModel::colSignNegative){
+                  indexList.push_back(index);
+                  valsList.push_back(bigM);
+                  cutub += bigM;
+               }
+           }
 	}
     }
 
@@ -5268,18 +5226,20 @@ MibSCutGenerator::generalWeakIncObjCutCurrent(BcpsConstraintPool &conPool)
 	}
     }
 
-    cutub = lObjVal;
+    cutub += lObjVal;
 
     assert(indexList.size() == valsList.size());
     numCuts += addCut(conPool, cutlb, cutub, indexList, valsList, allowRemoveCut);
 
+ TERM_BENDBIN:
+    
     return numCuts;
 
 }
 
 //#############################################################################
-double
-MibSCutGenerator::findBigMIncObjCut()
+bool
+MibSCutGenerator::findBigMBendersBinaryCut(double &bigM)
 {
 
     std::string feasCheckSolver =
@@ -5293,9 +5253,8 @@ MibSCutGenerator::findBigMIncObjCut()
     
     OsiSolverInterface *oSolver = localModel_->solver();
 
-    int i(0);
-    int intCnt(0), colIndex(0);
-    double bigM(0.0);
+    bool bigMFound(false);
+    int i(0), intCnt(0), colIndex(0);
     int colNum(localModel_->getNumOrigVars());
     int lCols(localModel_->getLowerDim());
     double lObjSense(localModel_->getLowerObjSense());
@@ -5308,26 +5267,7 @@ MibSCutGenerator::findBigMIncObjCut()
     CoinFillN(objCoeffs, colNum, 0.0);
     CoinFillN(integerVars, colNum, 0);
 
-    if (feasCheckSolver == "Cbc"){
-	nSolver = new OsiCbcSolverInterface();
-    }else if (feasCheckSolver == "SYMPHONY"){
-#ifdef MIBS_HAS_SYMPHONY
-	nSolver = new OsiSymSolverInterface();
-#else
-	throw CoinError("SYMPHONY chosen as solver, but it has not been enabled",
-			"findBigMIncObjCut", "MibSCutGenerator");
-#endif
-    }else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
-	nSolver = new OsiCpxSolverInterface();
-#else
-	throw CoinError("CPLEX chosen as solver, but it has not been enabled",
-			"findBigMIncObjCut", "MibSCutGenerator");
-#endif
-    }else{
-	throw CoinError("Unknown solver chosen",
-			"findBigMIncObjCut", "MibSCutGenerator");
-    }
+    nSolver = localModel_->createFeasCheckSolver();
 
     CoinPackedMatrix matrix = *localModel_->origConstCoefMatrix_;
 
@@ -5404,21 +5344,24 @@ MibSCutGenerator::findBigMIncObjCut()
     
     if (nSolver->isProvenOptimal()){
 	bigM = nSolver->getObjValue();
+      bigMFound = true;
     }
     else{
-	assert(0);
+      // throw CoinError("BigM problem is unbounded (or other error occurs).",
+      //   "findBigMBendersBinaryCut", "MibSCutGenerator");
+      bigMFound = false;
     }
 
     delete nSolver;
     delete [] objCoeffs;
     delete [] integerVars;
 
-    return bigM;
+    return bigMFound;
 }
 
 //#############################################################################
 int
-MibSCutGenerator::weakIncObjCutCurrent(BcpsConstraintPool &conPool)
+MibSCutGenerator::weakBendersBinaryCutCurrent(BcpsConstraintPool &conPool)
 {
 
   /** Add specialized bilevel feasibility cuts, as appropriate **/
@@ -5501,7 +5444,7 @@ MibSCutGenerator::weakIncObjCutCurrent(BcpsConstraintPool &conPool)
     }
   }
 
-  cutub = bS->objValVec_[0];
+  cutub = bS->getStoredLowerObjVal();
 
 
   assert(indexList.size() == valsList.size());
@@ -5517,7 +5460,7 @@ MibSCutGenerator::weakIncObjCutCurrent(BcpsConstraintPool &conPool)
 
 //#############################################################################
 int
-MibSCutGenerator::weakIncObjCutMaximal(BcpsConstraintPool &conPool)
+MibSCutGenerator::weakBendersBinaryCutMaximal(BcpsConstraintPool &conPool)
 {
 
   /** Add specialized bilevel feasibility cuts, as appropriate **/
@@ -5643,26 +5586,22 @@ int
 MibSCutGenerator::binaryCuts(BcpsConstraintPool &conPool)
 {
 
-  //FIXME: NEED TO CHECK FOR ROW TYPES FOR CGLP.  
-  //COMING FROM KNAP SOLVER THEY ARE RANGED.
+   int useGeneralizedNoGoodCut 
+      = localModel_->MibSPar_->entry(MibSParams::useGeneralizedNoGoodCut);
 
-  int useNoGoodCut 
-    = localModel_->MibSPar_->entry(MibSParams::useNoGoodCut);
+   int useBendersBinaryCut 
+      = localModel_->MibSPar_->entry(MibSParams::useBendersBinaryCut);
 
-   bool useIncObjCut 
-    = localModel_->MibSPar_->entry(MibSParams::useIncObjCut);
-
-  if(useNoGoodCut && !useIncObjCut){
-    return noGoodCut(conPool) ? true : false;
+   // YX: CAUTION! confirm the conditions before use; vars are int not bool  
+   if(useGeneralizedNoGoodCut && !useBendersBinaryCut){
+      return generalizedNoGoodCut(conPool) ? true : false;
   }
-  else if(!useNoGoodCut && useIncObjCut){
-    return incObjCut(conPool) ? true : false;
-  }
-  else if(useNoGoodCut && useIncObjCut){
-    return (noGoodCut(conPool) && 
-	    incObjCut(conPool)) ? true : false;
-  }
-  else{
+   else if(!useGeneralizedNoGoodCut && useBendersBinaryCut){
+      return bendersBinaryCut(conPool) ? true : false;
+   }else if(useGeneralizedNoGoodCut && useBendersBinaryCut){
+      return (generalizedNoGoodCut(conPool) && 
+              bendersBinaryCut(conPool)) ? true : false;
+   }else{
     //std::cout << "No BINARY Cuts generated" << std::endl;
     return 0;
   }
@@ -5670,27 +5609,7 @@ MibSCutGenerator::binaryCuts(BcpsConstraintPool &conPool)
 
 //#############################################################################
 int
-MibSCutGenerator::incObjCut(BcpsConstraintPool &conPool)
-{
-
-  int numCuts(0);
-
-  //numCuts += incObjCutCurrent(conPool);
-
-  //numCuts += incObjCutMaximal(conPool);
-
-  numCuts += weakIncObjCutCurrent(conPool);
-  
-  //if(!maximalCutCount_)
-  //numCuts += weakIncObjCutMaximal(conPool);
-
-  return numCuts;
-
-}
-
-//#############################################################################
-int
-MibSCutGenerator::incObjCutMaximal(BcpsConstraintPool &conPool)
+MibSCutGenerator::bendersBinaryCutMaximal(BcpsConstraintPool &conPool)
 {
 
   /** Add specialized bilevel feasibility cuts, as appropriate **/
@@ -5895,7 +5814,7 @@ MibSCutGenerator::findMaximalUpperSol(OsiSolverInterface * si)
 
 //#############################################################################
 int
-MibSCutGenerator::incObjCutCurrent(BcpsConstraintPool &conPool)
+MibSCutGenerator::bendersBinaryCutCurrent(BcpsConstraintPool &conPool)
 {
 
   /** Add specialized bilevel feasibility cuts, as appropriate **/
@@ -5998,8 +5917,8 @@ int
 MibSCutGenerator::bendersInterdictionOneCut(BcpsConstraintPool &conPool, double *lSolution)
 {
 
-  MibSBranchingStrategy branchPar = static_cast<MibSBranchingStrategy>
-      (localModel_->MibSPar_->entry(MibSParams::branchStrategy));
+  //MibSBranchingStrategy branchPar = static_cast<MibSBranchingStrategy>
+  //    (localModel_->MibSPar_->entry(MibSParams::branchStrategy));
 
   bool allowRemoveCut(localModel_->MibSPar_->entry(MibSParams::allowRemoveCut));
 
@@ -6019,20 +5938,45 @@ MibSCutGenerator::bendersInterdictionOneCut(BcpsConstraintPool &conPool, double 
   int * upperColInd = localModel_->getUpperColInd();
   int * lowerColInd = localModel_->getLowerColInd();
   double * lObjCoeffs = localModel_->getLowerObjCoeffs();
-  double cutub(localModel_->solver()->getInfinity());
-  double cutlb(0.0);
+  double cutlb(-localModel_->solver()->getInfinity());
+  double cutub(0.0);
   std::vector<int> indexList;
   std::vector<double> valsList;
+  int bigM(10000);
+  double valL, valU;
 
+  // This exactly matches the form in the MibS cuts paper 
   for(i = 0; i < uN; i++){
       indexU = upperColInd[i];
       indexL = lowerColInd[i];
-      indexList.push_back(indexL);
-      valsList.push_back(-lObjCoeffs[i]);
-      cutlb += -1 * lObjCoeffs[i] * lSolution[i];
+      cutub += lObjCoeffs[i] * lSolution[i];
+      valU = 0;
+      valL = lObjCoeffs[i];
       if(lSolution[i] > etol){
+          if (localModel_->colSignsG2_[i] != MibSModel::colSignNegative){ 
+             valU -= bigM;
+          } else {
+             valU += lObjCoeffs[i]*lSolution[i];
+          }
+      } else if (localModel_->colSignsG2_[i] == MibSModel::colSignPositive){
+         valL -= lObjCoeffs[i];
+      }
+      //This case is in the paper, but it may not make sense in practice
+      //It only helps if the coefficient is negative, but then the solution
+      //lower-level solution could not be optimal anyway 
+      //else if (localModel_->colSignsG2_[i] == MibSModel::colSignPositive &&
+      //         lObjCoefficient < -etol){
+      //   valL -= lObjCoeffs[i];
+      //}
+
+
+      if (valL){
+         indexList.push_back(indexL);
+         valsList.push_back(valL);
+      }
+      if (valU) {
 	  indexList.push_back(indexU);
-	  valsList.push_back(-lObjCoeffs[i]*lSolution[i]);
+         valsList.push_back(valU);
       }
   }
   assert(indexList.size() == valsList.size());
@@ -6055,9 +5999,9 @@ MibSCutGenerator::bendersInterdictionMultipleCuts(BcpsConstraintPool &conPool)
 
   bool allowRemoveCut(localModel_->MibSPar_->entry(MibSParams::allowRemoveCut));
 
-  //when the branching strategy is fractional and the optimal
+  //when the branching strategy is fractional (or lower) and the optimal
   //solution of relaxation is integer, we are forced to generate cut.
-  if(branchPar != MibSBranchingStrategyFractional){
+  if(branchPar == MibSBranchingStrategyLinking){
       if (localModel_->boundingPass_ > 1){
 	  return 0;
       }
@@ -6070,12 +6014,11 @@ MibSCutGenerator::bendersInterdictionMultipleCuts(BcpsConstraintPool &conPool)
   int numCuts(0);
   double etol(localModel_->etol_);
   int uN(localModel_->upperDim_);
-  int lN(localModel_->getLowerDim());
   int * upperColInd = localModel_->getUpperColInd();
   int * lowerColInd = localModel_->getLowerColInd();
   double * lObjCoeffs = localModel_->getLowerObjCoeffs();
  
-  int i(0), j(0);
+  int j(0);
   double cutub(solver->getInfinity());
   std::vector<int> indexList;
   std::vector<double> valsList;
@@ -6169,21 +6112,19 @@ MibSCutGenerator::bendersZeroSumCuts(BcpsConstraintPool &conPool)
   const double *lpSol = solver->getColSolution();
   
   int numCuts(0);
-  double etol(localModel_->etol_);
   int uN(localModel_->upperDim_);
   int lN(localModel_->getLowerDim());
-  int * upperColInd = localModel_->getUpperColInd();
   int * lowerColInd = localModel_->getLowerColInd();
   const double * colUpper = solver->getColUpper();
   const double * colLower = solver->getColLower();
   double * lObjCoeffs = localModel_->getLowerObjCoeffs();
  
-  int i(0), j(0);
+  int j(0);
   double cutub(solver->getInfinity());
   std::vector<int> indexList;
   std::vector<double> valsList;
 
-  int indexU(0), indexL(0);
+  int indexL(0);
 
   std::vector<std::pair<AlpsKnowledge*, double> > solutionPool;
   localModel_->getKnowledgeBroker()->
@@ -6200,7 +6141,6 @@ MibSCutGenerator::bendersZeroSumCuts(BcpsConstraintPool &conPool)
      objval = blisSol->getQuality();
      //Check to see if solution is feasible for current node 
      for (j = 0; j < uN+lN; j++){
-	indexU = upperColInd[j];
 	if (sol[j] > colUpper[j] || sol[j] < colLower[j]){
 	   break;
 	}
@@ -6237,59 +6177,71 @@ MibSCutGenerator::generateConstraints(BcpsConstraintPool &conPool)
   //FIXME: MAKE THIS MORE SIMPLE
   int numCuts(0);
 
-  //OsiSolverInterface * solver = localModel_->solver();
-
   int cutStrategy =
-    localModel_->MibSPar_->entry(MibSParams::cutStrategy);
+    localModel_->MibSPar_->entry(MibSParams::miblpCutStrategy);
+
+  int useLinkingSolutionPool(localModel_->MibSPar_->entry
+                             (MibSParams::useLinkingSolutionPool));
 
   MibSTreeNode * node =
       dynamic_cast<MibSTreeNode *>(localModel_->activeNode_);
 
-  if(cutStrategy > 0){
-     //use bilevel feasibility cut
+  if (!cutStrategy){
+     // Don't generate cuts
+     return false;
+  }
+
     MibSBilevel *bS = localModel_->bS_;
-    //int problemType = 
-    //  localModel_->MibSPar_->entry(MibSParams::bilevelProblemType);
-    int cutTypes = 
-      localModel_->MibSPar_->entry(MibSParams::bilevelCutTypes);
 
     bool useBoundCut = 
        localModel_->MibSPar_->entry(MibSParams::useBoundCut);
     
-    int useBendersCut = 
-       localModel_->MibSPar_->entry(MibSParams::useBendersCut);
-
-    //int useIntersectionCut =
-    //localModel_->MibSPar_->entry(MibSParams::useIntersectionCut);
+  int useBendersInterdictionCut = 
+     localModel_->MibSPar_->entry(MibSParams::useBendersInterdictionCut);
 
     MibSIntersectionCutType cutType(MibSIntersectionCutTypeNotSet);
     
-    int useIntersectionCutTypeIC =
-	localModel_->MibSPar_->entry(MibSParams::useTypeIC);
+  int useImprovingSolutionIC =
+     localModel_->MibSPar_->entry(MibSParams::useImprovingSolutionIC);
 
-    int useIntersectionCutTypeWatermelon =
-	localModel_->MibSPar_->entry(MibSParams::useTypeWatermelon);
+  int useImprovingDirectionIC =
+     localModel_->MibSPar_->entry(MibSParams::useImprovingDirectionIC);
 
-    int useIntersectionCutTypeHypercubeIC =
-	localModel_->MibSPar_->entry(MibSParams::useTypeHypercubeIC);
+  int useHypercubeIC =
+     localModel_->MibSPar_->entry(MibSParams::useHypercubeIC);
 
-    int useIntersectionCutTypeTenderIC =
-	localModel_->MibSPar_->entry(MibSParams::useTypeTenderIC);
+  int useTenderIC =
+     localModel_->MibSPar_->entry(MibSParams::useTenderIC);
 
-    int useIntersectionCutTypeHybridIC =
-	localModel_->MibSPar_->entry(MibSParams::useTypeHybridIC);
+  int useHybridIC =
+     localModel_->MibSPar_->entry(MibSParams::useHybridIC);
 
-    int useGeneralNoGoodCut = 
-	localModel_->MibSPar_->entry(MibSParams::useGeneralNoGoodCut);
+  int useGeneralizedNoGoodCut = 
+     localModel_->MibSPar_->entry(MibSParams::useGeneralizedNoGoodCut);
 
-    bool useIncObjCut
-	= localModel_->MibSPar_->entry(MibSParams::useIncObjCut);
+  int useBendersBinaryCut
+     = localModel_->MibSPar_->entry(MibSParams::useBendersBinaryCut);
 
-    CoinPackedVector *sol = localModel_->getSolution();
+  int IDICGenStrategy =
+     localModel_->MibSPar_->entry(MibSParams::IDICGenStrategy);
 
-    if(cutTypes == 0){
-      //general type of problem, no specialized cuts
-      delete sol;
+  int ISICGenStrategy =
+     localModel_->MibSPar_->entry(MibSParams::ISICGenStrategy);
+  
+  double relaxedObjVal = localModel_->bS_->getLowerObj(
+                         localModel_->solver()->getColSolution(),
+                         localModel_->getLowerObjSense());
+
+  bool haveSecondLevelSol = ((useLinkingSolutionPool == PARAM_ON &&
+                              bS->isLinkVarsIntegral_ &&
+                              bS->tagInSeenLinkingPool_ != MibSLinkingPoolTagIsNotSet &&
+                              bS->tagInSeenLinkingPool_ != MibSLinkingPoolTagLowerIsInfeasible) ||
+                             ((useLinkingSolutionPool != PARAM_ON ||
+                               !bS->isLinkVarsIntegral_) &&
+                              bS->isLowerSolved_ != false &&
+                              bS->isProvenOptimal_ != false));
+
+  int returnVal(0);
 
       if ((useBoundCut) && (localModel_->boundingPass_ <= 1)){
 
@@ -6349,106 +6301,243 @@ MibSCutGenerator::generateConstraints(BcpsConstraintPool &conPool)
       }
       
       if (bS->isIntegral_){
-	  //if (useIntersectionCut == PARAM_ON){
-	  //  intersectionCuts(conPool, bS->optLowerSolutionOrd_);
-	  //}
-	  if (useIntersectionCutTypeIC == PARAM_ON){
-	      cutType = MibSIntersectionCutTypeIC;
-	      intersectionCuts(conPool, bS->optLowerSolutionOrd_, cutType);
-	  }
 
-	  if (useIntersectionCutTypeWatermelon == PARAM_ON){
-	      cutType = MibSIntersectionCutTypeWatermelon;
-	      intersectionCuts(conPool, bS->optLowerSolutionOrd_, cutType);
-	  }
-
-	  if (useIntersectionCutTypeHypercubeIC == PARAM_ON){
-	      cutType = MibSIntersectionCutTypeHypercubeIC;
-	      intersectionCuts(conPool, bS->optLowerSolutionOrd_, cutType);
-	  }
-
-	  if (useIntersectionCutTypeTenderIC == PARAM_ON){
-	      cutType = MibSIntersectionCutTypeTenderIC;
-	      intersectionCuts(conPool, bS->optLowerSolutionOrd_, cutType);
-	  }
-
-	  if (useIntersectionCutTypeHybridIC == PARAM_ON){
-	      cutType = MibSIntersectionCutTypeHybridIC;
-	      intersectionCuts(conPool, bS->optLowerSolutionOrd_, cutType);
-	  }
-
-	  if (useGeneralNoGoodCut == PARAM_ON){
-	      generalNoGoodCut(conPool);
-	  }
-	  
-	  if (useBendersCut == PARAM_ON){
-	      int bendersCutType =
-		  localModel_->MibSPar_->entry(MibSParams::bendersCutType);
-	      if(bendersCutType == MibSBendersCutTypeJustOneCut){
-		  numCuts += bendersInterdictionOneCut(conPool,
+     if (localModel_->isInterdict_ && useBendersInterdictionCut == PARAM_ON &&
+         haveSecondLevelSol){
+        int bendersInterdictionCutType =
+           localModel_->MibSPar_->entry(MibSParams::bendersInterdictionCutType);
+        if(bendersInterdictionCutType == MibSBendersInterdictionCutTypeJustOneCut){
+           returnVal = bendersInterdictionOneCut(conPool,
 						       bS->optLowerSolutionOrd_);
 	      }
 	      else{
-		  numCuts += bendersInterdictionMultipleCuts(conPool);
+           returnVal = bendersInterdictionMultipleCuts(conPool);
 	      }		  
+        numCuts += returnVal;
+        localModel_->counterBendersInterdict_ += returnVal;        
 	  }
 	  
-	  if (useIncObjCut == true){
-	      numCuts += generalWeakIncObjCutCurrent(conPool);
+     if (useImprovingSolutionIC == PARAM_ON){
+        cutType = MibSIntersectionCutImprovingSolution;
+        returnVal = intersectionCuts(conPool, bS->optLowerSolutionOrd_, cutType);
+        if (returnVal){
+           localModel_->counterXYIntISIC_++;
+        }else{
+           localModel_->counterXYIntISICFail_++;
+        }
+        numCuts += returnVal;
 	  }
 	  
-	 numCuts += feasibilityCuts(conPool) ? true : false;
+     if (useImprovingDirectionIC == PARAM_ON){
+        cutType = MibSIntersectionCutImprovingDirection;
+        returnVal = intersectionCuts(conPool, bS->optLowerSolutionOrd_, cutType);
+        if (returnVal || localModel_->bS_->shouldPrune_){
+           localModel_->counterXYIntIDIC_++;
+        }else{
+           localModel_->counterXYIntIDICFail_++;
+        }
+        numCuts += returnVal;
+     }
 	 
-         /*if (useBoundCut){
-	     double tmpArg1 = 0;
-	     bool tmpArg2 = false;
-	     boundCuts(conPool, NULL, tmpArg1, tmpArg2);
-	     }*/
+     if (useHypercubeIC == PARAM_ON){
+        cutType = MibSIntersectionCutHypercube;
+        returnVal = intersectionCuts(conPool, bS->optLowerSolutionOrd_, cutType);
+        localModel_->counterHypercubeIC_ += returnVal;
+        numCuts += returnVal;
       }
-      return (numCuts ? true : false);
+     
+     if (useTenderIC == PARAM_ON){
+        cutType = MibSIntersectionCutTender;
+        numCuts += intersectionCuts(conPool, bS->optLowerSolutionOrd_, cutType);
     }
-    else if(bS->isUpperIntegral_ && cutTypes == 1){
-      //interdiction problem
-      delete sol;
-      int status = false;
-      if (bS->isIntegral_){
-	 numCuts += feasibilityCuts(conPool);
+     
+     if (useHybridIC == PARAM_ON){
+        cutType = MibSIntersectionCutHybrid;
+        numCuts += intersectionCuts(conPool, bS->optLowerSolutionOrd_, cutType);
       }
-      numCuts += interdictionCuts(conPool);
-      return (numCuts ? true : false);
+     
+     if (useGeneralizedNoGoodCut == PARAM_ON){
+        returnVal = generalizedNoGoodCut(conPool);
+        localModel_->counterGeneralizedNoGood_ += returnVal;
+        numCuts += returnVal;
     }
-    else if(bS->isUpperIntegral_ && cutTypes == 2){
+     
+     if (useBendersBinaryCut == PARAM_ON &&
+         relaxedObjVal > localModel_->bS_->getStoredLowerObjVal() + localModel_->etol_){
+        returnVal = bendersBinaryCut(conPool);
+        localModel_->counterBendersBinary_ += returnVal;
+        numCuts += returnVal;
+     }
+     
+     returnVal = feasibilityCuts(conPool);
+     localModel_->counterBendersInterdict_ += returnVal;
+     numCuts += returnVal;
+
+     //This return value indicates whether the relaxation needs to be re-solved
+     //and should always be false (see BlisTreeNode.cpp)
+     return (false);
+
+  }else if (bS->isLinkVarsIntegral_){
+     if (localModel_->isInterdict_ && useBendersInterdictionCut == PARAM_ON
+         && haveSecondLevelSol){
+        int bendersInterdictionCutType =
+           localModel_->MibSPar_->entry(MibSParams::bendersInterdictionCutType);
+        if(bendersInterdictionCutType == MibSBendersInterdictionCutTypeJustOneCut){
+           returnVal = bendersInterdictionOneCut(conPool,
+                                              bS->optLowerSolutionOrd_);
+        }else{
+           returnVal = bendersInterdictionMultipleCuts(conPool);
+        }
+        localModel_->counterBendersInterdict_ += returnVal;
+        numCuts += returnVal;
+     }
+     if (useImprovingDirectionIC == PARAM_ON &&
+         (IDICGenStrategy == MibSIDICGenStrategyLInt ||
+          IDICGenStrategy == MibSIDICGenStrategyYLInt ||
+          IDICGenStrategy == MibSIDICGenStrategyAlways ||
+          (IDICGenStrategy == MibSIDICGenStrategyAlwaysRoot &&
+           localModel_->activeNode_->getDepth() == 0))){
+        cutType = MibSIntersectionCutImprovingDirection;
+        returnVal = intersectionCuts(conPool, bS->optLowerSolutionOrd_, cutType);
+        if (returnVal || localModel_->bS_->shouldPrune_){
+           localModel_->counterLIntIDIC_++;
+        }else{
+           localModel_->counterLIntIDICFail_++;
+        }
+        numCuts += returnVal;
+     }
+     if (useImprovingSolutionIC == PARAM_ON &&
+         (ISICGenStrategy == MibSISICGenStrategyLInt ||
+          ISICGenStrategy == MibSISICGenStrategyYLInt ||
+          ISICGenStrategy == MibSISICGenStrategyAlways ||
+          (ISICGenStrategy == MibSISICGenStrategyAlwaysRoot &&
+           localModel_->activeNode_->getDepth() == 0))){
+        if (localModel_->MibSPar_->entry(MibSParams::bilevelFreeSetTypeISIC) ==
+            MibSBilevelFreeSetTypeISICWithLLOptSol && haveSecondLevelSol &&
+            relaxedObjVal <= localModel_->bS_->getStoredLowerObjVal() + localModel_->etol_){
+           localModel_->counterLIntISICFail_++;
+        }else if ((localModel_->MibSPar_->entry(MibSParams::bilevelFreeSetTypeISIC) ==
+                   MibSBilevelFreeSetTypeISICWithLLOptSol && haveSecondLevelSol) ||
+                  localModel_->MibSPar_->entry(MibSParams::bilevelFreeSetTypeISIC) ==
+                  MibSBilevelFreeSetTypeISICWithNewLLSol){
+           cutType = MibSIntersectionCutImprovingSolution;
+           returnVal = intersectionCuts(conPool, bS->optLowerSolutionOrd_, cutType);
+           if (returnVal){
+              localModel_->counterLIntISIC_++;
+           }else{
+              localModel_->counterLIntISICFail_++;
+           }
+           numCuts += returnVal;
+        }
+     }
+     if (useHypercubeIC == PARAM_ON && haveSecondLevelSol){
+        cutType = MibSIntersectionCutHypercube;
+        returnVal = intersectionCuts(conPool, bS->optLowerSolutionOrd_, cutType);
+        localModel_->counterHypercubeIC_ += returnVal;
+        numCuts += returnVal;
+     }
+     if (localModel_->allUpperBin_){
       //problem with binary UL variables and integer LL variables
-      delete sol;
-      int status = false;
-      if (bS->isIntegral_){
-	 status = feasibilityCuts(conPool) ? true : false;
+        if (useGeneralizedNoGoodCut == PARAM_ON){
+           returnVal = generalizedNoGoodCut(conPool);
+           localModel_->counterGeneralizedNoGood_ += returnVal;
+           numCuts += returnVal;
       }
-      numCuts += binaryCuts(conPool);
-      return (numCuts ? true : false);
+        if (useBendersBinaryCut == PARAM_ON &&
+            relaxedObjVal > localModel_->bS_->getStoredLowerObjVal() + localModel_->etol_){
+           returnVal = bendersBinaryCut(conPool);
+           localModel_->counterBendersBinary_ += returnVal;
+           numCuts += returnVal;
     }
-    else if(bS->isUpperIntegral_ && cutTypes == 3){
-      //problem with binary UL variables and general LL variables
-      delete sol;
-      return binaryCuts(conPool) ? true : false;
     }
   
-    /*
-      if(bS->isIntegral_){
-      delete sol;
-      return feasibilityCuts(conPool) ? true : false;
+     //This return value indicates whether the relaxation needs to be re-solved
+     //and should always be false (see BlisTreeNode.cpp)
+     return (false);
+
+  }else if (bS->isLowerIntegral_){
+     if (useImprovingDirectionIC == PARAM_ON &&
+        (IDICGenStrategy == MibSIDICGenStrategyYInt ||
+         IDICGenStrategy == MibSIDICGenStrategyYLInt ||
+         IDICGenStrategy == MibSIDICGenStrategyAlways ||
+         (IDICGenStrategy == MibSIDICGenStrategyAlwaysRoot &&
+          localModel_->activeNode_->getDepth() == 0))){
+        cutType = MibSIntersectionCutImprovingDirection;
+        returnVal = intersectionCuts(conPool, bS->optLowerSolutionOrd_, cutType);
+        if (returnVal || localModel_->bS_->shouldPrune_){
+           localModel_->counterYIntIDIC_++;
+        }else{
+           localModel_->counterYIntIDICFail_++;
+        }
+        numCuts += returnVal;
+     }
+     if (useImprovingSolutionIC == PARAM_ON &&
+         (ISICGenStrategy == MibSISICGenStrategyYInt ||
+          ISICGenStrategy == MibSISICGenStrategyYLInt ||
+          ISICGenStrategy == MibSISICGenStrategyAlways ||
+          (ISICGenStrategy == MibSISICGenStrategyAlwaysRoot &&
+           localModel_->activeNode_->getDepth() == 0))){
+        if (localModel_->MibSPar_->entry(MibSParams::bilevelFreeSetTypeISIC) ==
+            MibSBilevelFreeSetTypeISICWithLLOptSol && haveSecondLevelSol &&
+            relaxedObjVal <= localModel_->bS_->getStoredLowerObjVal() + localModel_->etol_){
+           localModel_->counterYIntISICFail_++;
+        }else if ((localModel_->MibSPar_->entry(MibSParams::bilevelFreeSetTypeISIC) ==
+                   MibSBilevelFreeSetTypeISICWithLLOptSol && haveSecondLevelSol) ||
+                  localModel_->MibSPar_->entry(MibSParams::bilevelFreeSetTypeISIC) ==
+                  MibSBilevelFreeSetTypeISICWithNewLLSol){
+           cutType = MibSIntersectionCutImprovingSolution;
+           returnVal = intersectionCuts(conPool, bS->optLowerSolutionOrd_, cutType);
+           if (returnVal){
+              localModel_->counterYIntISIC_++;
+           }else{
+              localModel_->counterYIntISICFail_++;
+           }
+           numCuts += returnVal;
+        }
+     }
+  }else{
+     if (useImprovingDirectionIC == PARAM_ON &&
+         (IDICGenStrategy == MibSIDICGenStrategyAlways ||
+          (IDICGenStrategy == MibSIDICGenStrategyAlwaysRoot &&
+           localModel_->activeNode_->getDepth() == 0))){
+        cutType = MibSIntersectionCutImprovingDirection;
+        returnVal = intersectionCuts(conPool, bS->optLowerSolutionOrd_, cutType);
+        if (returnVal || localModel_->bS_->shouldPrune_){
+           localModel_->counterFracIDIC_++;
+        }else{
+           localModel_->counterFracIDICFail_++;
+        }
+        numCuts += returnVal;
+     }
+     if (useImprovingSolutionIC == PARAM_ON &&
+         (ISICGenStrategy == MibSISICGenStrategyAlways ||
+          (ISICGenStrategy == MibSISICGenStrategyAlwaysRoot &&
+           localModel_->activeNode_->getDepth() == 0))){
+        if (localModel_->MibSPar_->entry(MibSParams::bilevelFreeSetTypeISIC) ==
+            MibSBilevelFreeSetTypeISICWithLLOptSol && haveSecondLevelSol &&
+            relaxedObjVal <= localModel_->bS_->getStoredLowerObjVal() + localModel_->etol_){
+           localModel_->counterFracISICFail_++;
+        }else if ((localModel_->MibSPar_->entry(MibSParams::bilevelFreeSetTypeISIC) ==
+                   MibSBilevelFreeSetTypeISICWithLLOptSol && haveSecondLevelSol) ||
+                  localModel_->MibSPar_->entry(MibSParams::bilevelFreeSetTypeISIC) ==
+                  MibSBilevelFreeSetTypeISICWithNewLLSol){
+           cutType = MibSIntersectionCutImprovingSolution;
+           returnVal = intersectionCuts(conPool, bS->optLowerSolutionOrd_, cutType);
+           if (returnVal){
+              localModel_->counterFracISIC_++;
+           }else{
+              localModel_->counterFracISICFail_++;
+           }
+           numCuts += returnVal;
+        }
       }
-    */
-    
-    /*
-      May want to add our own cuts later to separate fractional solutions
-    */
-    
-    delete sol;
   }
 
-  return numCuts ? true : false;
+  //delete sol;
 
+  //This return value indicates whether the relaxation needs to be re-solved
+  //and should always be false (see BlisTreeNode.cpp)
+  return false;
 }
 
 //#############################################################################
@@ -6460,7 +6549,7 @@ MibSCutGenerator::addCut(BcpsConstraintPool &conPool,
 			 bool removable)
 {
 
-  int size(indexList.size());
+   int size((int)indexList.size());
   int * indices = new int[size];
   double * elements = new double[size];
   int capacity(localModel_->solver()->getNumCols());

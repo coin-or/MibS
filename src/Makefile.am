@@ -4,7 +4,7 @@
 # Authors: Scott DeNegre, Lehigh University                                 #
 #          Ted Ralphs, Lehigh University                                    #
 #          Sahar Tahernajad, Lehigh University                              #
-# Copyright (C) 2007-2019 Lehigh University, Scott DeNegre, Ted Ralphs,     #
+# Copyright (C) 2007-2023 Lehigh University, Scott DeNegre, Ted Ralphs,     #
 #                         and Sahar Tahernajad                              #
 # All Rights Reserved.                                                      #
 #                                                                           #
@@ -79,11 +79,11 @@ AM_LDFLAGS = $(LT_LDFLAGS)
 ########################################################################
 
 # Here list all the header files that are required by a user of the library,
-# and that therefore should be installed in 'install/coin'
+# and that therefore should be installed in 'install/coin'. MibSConfig.hpp
+# is not listed: install-exec-local installs config_mibs.h in its place.
 includecoindir = $(includedir)/coin-or
 includecoin_HEADERS = \
 	MibSBilevel.hpp \
-	MibSConfig.hpp \
 	MibSParams.hpp \
 	MibSBranchObjectInt.hpp \
 	MibSConstants.hpp \
@@ -105,7 +105,7 @@ includecoin_HEADERS = \
 #############################################################################
 
 install-exec-local:
-	$(install_sh_DATA) config_mibs.h $(DESTDIR)$(includecoindir)/MibsConfig.h
+	$(install_sh_DATA) config_mibs.h $(DESTDIR)$(includecoindir)/MibSConfig.hpp
 
 uninstall-local:
-	rm -f $(DESTDIR)$(includecoindir)/MibSConfig.h
+	rm -f $(DESTDIR)$(includecoindir)/MibSConfig.hpp

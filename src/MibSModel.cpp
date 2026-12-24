@@ -4,21 +4,51 @@
 /*                                                                           */
 /* Authors: Scott DeNegre, Lehigh University                                 */
 /*          Ted Ralphs, Lehigh University                                    */
+/*          Sahar Tahernajad, Lehigh University                              */
 /*                                                                           */
-/* Copyright (C) 2007-2015 Lehigh University, Scott DeNegre, and Ted Ralphs. */
+/* Copyright (C) 2007-2023 Lehigh University, Scott DeNegre, and Ted Ralphs. */
 /* All Rights Reserved.                                                      */
 /*                                                                           */
 /* This software is licensed under the Eclipse Public License. Please see    */
 /* accompanying file for terms.                                              */
 /*===========================================================================*/
 
-//#include "BlisModel.h"
+#include <sstream>
+#include <numeric>
+
 #include "MibSConfig.hpp"
+#include "CoinUtilsConfig.h"
+
+#include "BlisModel.h"
+#include "BlisConstraint.h"
+#include "BlisVariable.h"
+#include "BlisNodeDesc.h"
+#include "BlisConfig.h"
+
+#include "BcpsConfig.h"
+
+#include "BlisBranchStrategyMaxInf.h"
+#include "BlisBranchStrategyPseudo.h"
+#include "BlisBranchStrategyRel.h"
+#include "BlisBranchStrategyStrong.h"
+
+#include "BlisHeurRound.h"
+
+#include "CglGomory.hpp"
+#include "CglProbing.hpp"
+#include "CglKnapsackCover.hpp"
+#include "CglOddHole.hpp"
+#include "CglClique.hpp"
+#include "CglFlowCover.hpp"
+#include "CglMixedIntegerRounding2.hpp"
+#include "CglTwomir.hpp"
+
+#include "OsiCbcSolverInterface.hpp"
+
 #include "MibSModel.hpp"
 #ifdef MIBS_HAS_SYMPHONY
 #include "symphony.h"
 #include "SymConfig.h"
-#include "CoinUtilsConfig.h"
 #include "OsiSymSolverInterface.hpp"
 #endif
 #ifdef MIBS_HAS_CPLEX
@@ -66,8 +96,9 @@ MibSModel::~MibSModel()
   if(upperRowInd_) delete [] upperRowInd_;
   if(origUpperRowInd_) delete [] origUpperRowInd_;
   if(lowerRowInd_) delete [] lowerRowInd_;
+  if(inputLowerRowInd_) delete [] inputLowerRowInd_;
   if(structRowInd_) delete [] structRowInd_;
-  if(fixedInd_) delete [] fixedInd_;
+  if(varType_) delete [] varType_;
   if(interdictCost_) delete [] interdictCost_;
   if(origColLb_) delete [] origColLb_;
   if(origColUb_) delete [] origColUb_;
@@ -85,7 +116,9 @@ MibSModel::~MibSModel()
   if(G2Matrix_) delete G2Matrix_;
   if(bS_) delete bS_;
   if(stocA2Matrix_) delete stocA2Matrix_;
-    
+  if(colSignsG2_) delete [] colSignsG2_;
+  if(colSignsA2_) delete [] colSignsA2_;
+  if(rowSigns_) delete [] rowSigns_;
 }
 
 //#############################################################################
@@ -105,18 +138,44 @@ MibSModel::initialize()
   objSense_ = 0.0;
   lowerDim_ = 0;
   truncLowerDim_ = 0;
-  lowerObjSense_ = 0.0;
+  numLowerInt_ = 0;
+  lowerObjSense_ = 1;
   upperDim_ = 0;
+  numUpperInt_ = 0;
   leftSlope_ = 0;
   rightSlope_ = 0;
   lowerRowNum_ = 0;
   truncLowerRowNum_ = 0;
+  inputLowerRowNum_ = 0;
   upperRowNum_ = 0;
   origUpperRowNum_ =0;
   structRowNum_ = 0;
-  sizeFixedInd_ = 0;
+  sizeLinkVars_ = 0;
+  objAlignment_ = 0;
   counterVF_ = 0;
   counterUB_ = 0;
+  counterXYIntIDIC_ = 0;
+  counterLIntIDIC_ = 0;
+  counterYIntIDIC_ = 0;
+  counterFracIDIC_ = 0;
+  counterXYIntIDICFail_ = 0;
+  counterLIntIDICFail_ = 0;
+  counterYIntIDICFail_ = 0;
+  counterFracIDICFail_ = 0;
+  counterXYIntISIC_ = 0;
+  counterLIntISIC_ = 0;
+  counterYIntISIC_ = 0;
+  counterFracISIC_ = 0;
+  counterXYIntISICFail_ = 0;
+  counterLIntISICFail_ = 0;
+  counterYIntISICFail_ = 0;
+  counterFracISICFail_ = 0;
+  counterBendersInterdict_ = 0;
+  counterHypercubeIC_ = 0;
+  counterDiscardedIC_ = 0;
+  counterGeneralizedNoGood_ = 0;
+  counterBendersBinary_ = 0;
+  counterIntegerNoGood_ = 0;
   timerVF_ = 0.0;
   timerUB_ = 0.0;
   countIteration_ = 0;
@@ -124,6 +183,7 @@ MibSModel::initialize()
   isPureInteger_ = true;
   isUpperCoeffInt_ = true;
   isLowerCoeffInt_ = true;
+  isLowerObjInt_ = true;
   allUpperBin_ = true;
   allLowerBin_ = true;
   allLinkingBin_ = true;
@@ -131,13 +191,29 @@ MibSModel::initialize()
   positiveA2_ = true;
   positiveG1_ = true;
   positiveG2_ = true;
+  negativeA1_ = true;
+  negativeA2_ = true;
+  negativeG1_ = true;
+  negativeG2_ = true;
+  lowerRowSignsConsistent_ = true;
+  upperRowSignsConsistent_ = true;
+  allLowerRowsPositive_ = true;
+  allLowerRowsNegative_ = true;
+  allUpperRowsPositive_ = true;
+  allUpperRowsNegative_ = true;
+
+  timeLimitReached_ = false;
+  colSignsG2_ = NULL;
+  colSignsA2_ = NULL;
+  rowSigns_ = NULL;
   upperColInd_ = NULL;
   lowerColInd_ = NULL;
   upperRowInd_ = NULL;
   origUpperRowInd_ = NULL;
   lowerRowInd_ = NULL;
+  inputLowerRowInd_ = NULL;
   structRowInd_ = NULL;
-  fixedInd_ = NULL;
+  varType_ = NULL;
   origColLb_ = NULL;
   origColUb_ = NULL;
   lColLbInLProb_ = NULL;
@@ -163,15 +239,6 @@ MibSModel::initialize()
   //bindingMethod_ = "BASIS"; //FIXME: should make this a parameter
   MibSPar_ = new MibSParams;
   //maxAuxCols_ = 0; //FIXME: should make this a parameter
-
-  MibSCutGenerator *cg = new MibSCutGenerator(this);
-
-  cg->setStrategy(BlisCutStrategyPeriodic);
-  cg->setCutGenerationFreq(1);  // Generate cuts at every node
-
-  addCutGenerator(cg);
-
-  setBlisParameters();
 }
 
 //#############################################################################
@@ -180,10 +247,54 @@ MibSModel::initialize()
 void 
 MibSModel::readParameters(const int argnum, const char * const * arglist)
 {
-     //std::cout << "Reading parameters ..." << std::endl;
+
+   setBlisParameters();
+
     AlpsPar_->readFromArglist(argnum, arglist); 
     BlisPar_->readFromArglist(argnum, arglist);
     MibSPar_->readFromArglist(argnum, arglist);
+   
+   //BlisPar()->setEntry(BlisParams::cutStrategy,
+   //                    MibSPar_->entry(MibSParams::milpCutStrategy));
+   BlisPar()->setEntry(BlisParams::branchStrategy,
+                       MibSPar_->entry(MibSParams::blisBranchStrategy));
+
+   if (MibSPar_->entry(MibSParams::printParameters)){
+
+      std::cout << "Command Line Parameters\n\n";
+      
+      std::vector<std::string> args(arglist + 1, arglist + argnum);
+      for (int i = 0; i < (int) args.size(); i++){
+         std::string::size_type pos = args[i].find('-');
+         if (pos != std::string::npos){
+            std::cout << args[i].substr(pos, args[i].length()) << " ";
+         }else{
+            std::cout << args[i] << std::endl;
+         }
+      }
+      std::cout << std::endl;
+   }
+
+}
+
+//#############################################################################
+
+/** Write out parameters. */
+void 
+MibSModel::writeParameters(std::ostream& outstream) const
+{
+    outstream << "\n================================================"
+              <<std::endl;
+    outstream << "ALPS Parameters: " << std::endl;
+    AlpsPar_->writeToStream(outstream);
+    outstream << "\n================================================"
+              <<std::endl;
+    outstream << "BLIS Parameters: " << std::endl;
+    BlisPar_->writeToStream(outstream);
+    outstream << "\n================================================"
+              <<std::endl;
+    outstream << "MIBS Parameters: " << std::endl;
+    MibSPar_->writeToStream(outstream);
 }
 
 //#############################################################################
@@ -232,24 +343,15 @@ MibSModel::readInstance(const char* dataFile)
 void 
 MibSModel::setBlisParameters()
 {
-
-  int bliscuts(MibSPar_->entry(MibSParams::blisCutStrategy));
-  int blisbranch(MibSPar_->entry(MibSParams::blisBranchStrategy));
-
-  /* Set Blis Parameters to keep cutting until no cut is found */
+   /* override defaults for some Blis paramters */
   BlisPar()->setEntry(BlisParams::cutFactor, ALPS_DBL_MAX);
   BlisPar()->setEntry(BlisParams::cutPass, ALPS_INT_MAX);
-  BlisPar()->setEntry(BlisParams::tailOff, -10000);
+   BlisPar()->setEntry(BlisParams::tailOff, .05);
   BlisPar()->setEntry(BlisParams::denseConFactor, ALPS_DBL_MAX);
+   BlisPar()->setEntry(BlisParams::scaleConFactor, ALPS_DBL_MAX);
  
-  /* Set cut generation frequency to 1 */
-  BlisPar()->setEntry(BlisParams::cutGenerationFrequency, 1);
-
-  /* Set Blis cut strategy using MibS parameters blisCutStrategy */
-  BlisPar()->setEntry(BlisParams::cutStrategy, bliscuts);
-  /* Set Blis branch strategy using MibS parameters blisBranchStrategy */
-  BlisPar()->setEntry(BlisParams::cutStrategy, blisbranch);
-  
+   BlisPar()->setEntry(BlisParams::heurStrategy, 0);
+   BlisPar()->setEntry(BlisParams::heurRoundStrategy, 0);
 }
 
 //#############################################################################
@@ -278,36 +380,35 @@ MibSModel::readAuxiliaryData(const CoinPackedMatrix& rowMatrix,
      std::string fileName = getLowerFile();
      if (fileName == ""){
 	 std::string mpsFile(getUpperFile());
-	 int length = mpsFile.length();
+      if (mpsFile.substr(mpsFile.find_last_of(".")+1) == "gz"){
+         mpsFile = mpsFile.substr(0, mpsFile.find_last_of("."));
+      }
+      int length = (int) mpsFile.length();
 	 char *tmpArr = new char[length + 1];
-	 fileName = mpsFile.erase(length - 3, 3);
+      fileName = mpsFile.substr(0, mpsFile.find_last_of(".")+1);
 	 fileName.append("aux");
 	 if (fileCoinReadable(fileName)){
 	     fileName.copy(tmpArr, length);
 	     tmpArr[length]='\0';
 	     MibSPar()->setEntry(MibSParams::auxiliaryInfoFile, tmpArr);
-	     std::cout << "Warning: The auxiliary file was not specified. ";
-	     std::cout << std::endl;
-	     std::cout << "MibS used " <<  fileName << " automatically.";
-	     std::cout << std::endl;
 	 }else{
-	     fileName = mpsFile.erase(length - 3, 3);
+          fileName = mpsFile.substr(0, mpsFile.find_last_of(".")+1);
 	     fileName.append("txt");
 	     if (fileCoinReadable(fileName)){
 		 fileName.copy(tmpArr, length);
 		 tmpArr[length]='\0';
 		 MibSPar()->setEntry(MibSParams::auxiliaryInfoFile, tmpArr);
-		 std::cout << "Warning: The auxiliary file is not specified. ";
-		 std::cout << "MibS selected " <<  fileName << " automatically.";
-		 std::cout << std::endl;
 	     }else{
-		 std::cout << "Error: The auxiliary file is not specified. ";
+             std::cout << "Error: The auxiliary file is missing or not specified. ";
 		 std::cout << "Aborting." << std::endl;
 		 abort();
 	     }
 	 }
 	 delete [] tmpArr;
      }
+
+  std::cout << "Auxiliary file: " <<  fileName << std::endl;
+     
      fileCoinReadable(fileName);
      std::ifstream data_stream(fileName.c_str());
 
@@ -325,14 +426,20 @@ MibSModel::readAuxiliaryData(const CoinPackedMatrix& rowMatrix,
      double dValue(0.0);
      int i(0), j(0), k(0), m(0), p(0), pos(0);
      int lowerColNum(0), lowerRowNum(0);
+  // Find out if we are reading an interdiction problem in legacy format
+
+  if (MibSPar_->entry(MibSParams::bilevelProblemType) == INTERDICT){
+     isInterdict_ = true;
+  }
 
      while (data_stream >> key){
-	 if(key == "N"){
+     if((key == "N")||(key == "@NUMVARS")){ 
 	     data_stream >> iValue;
 	     setLowerDim(iValue);
 	     setTruncLowerDim(iValue);
+           lowerColNum = iValue;
 	 }
-         else if(key == "M"){
+     else if((key == "M")||(key == "@NUMCONSTRS")){
 	     data_stream >> iValue;
 	     setLowerRowNum(iValue);
 	     setTruncLowerRowNum(iValue);
@@ -391,6 +498,11 @@ MibSModel::readAuxiliaryData(const CoinPackedMatrix& rowMatrix,
 	     data_stream >> dValue;
 	     lowerObjSense_ = dValue; //1 min; -1 max
 	 }
+      else if(key == "@OBJSENSE"){
+         data_stream >> cValue;
+         // YX: if not MAX, assume MIN
+         lowerObjSense_ = (cValue.compare("MAX") == 0)? -1: 1; 
+      }
 	 else if(key == "IC"){
 	     if(!getInterdictCost()){
 		 //FIXME: ALLOW MORE THAN ONE ROW
@@ -403,6 +515,7 @@ MibSModel::readAuxiliaryData(const CoinPackedMatrix& rowMatrix,
 	 }
 	 else if(key == "IB"){
 	     isInterdict_ = true;
+         MibSPar()->setEntry(MibSParams::bilevelProblemType, INTERDICT);
 	     //FIXME: ALLOW MORE THAN ONE ROW
 	     data_stream >> dValue;
 	     interdictBudget_ = dValue;
@@ -417,6 +530,9 @@ MibSModel::readAuxiliaryData(const CoinPackedMatrix& rowMatrix,
 	     for(i = 0; i < lowerColNum; i++){
 		 data_stream >> cValue;
 	         data_stream >> dValue;
+	     if(data_stream.fail()){
+	        goto TERM_ENDREADAUXDATA;
+	     }
 		 for(p = 0; p < numCols; ++p){
 		     if(columnName_[p] == cValue){
 			 pos = p;
@@ -424,16 +540,20 @@ MibSModel::readAuxiliaryData(const CoinPackedMatrix& rowMatrix,
 		     }
 		 }
 		 if(pos < 0){
-		     std::cout << cValue << " does not belong to the list of variables." << std::endl;
+                std::cout << cValue
+                          << " does not belong to the list of variables."
+                          << std::endl;
 		 }
 	         else{
-		     lowerObjCoeffs_[pos] = dValue;
 		     lowerColInd_[i] = pos;
+                // YX: counter idx changed to match N at TERM
+                lowerObjCoeffs_[k] = dValue;
+                k++;
 		 }
 	         pos = -1;
 	     }
 	 }
-         else if(key == "@CONSTSBEGIN"){
+     else if(key == "@CONSTRSBEGIN"){ // YX: keyword changed
 	     pos = -1;
 	     lowerRowNum = getLowerRowNum();
 	     if(!getLowerRowInd())
@@ -457,11 +577,33 @@ MibSModel::readAuxiliaryData(const CoinPackedMatrix& rowMatrix,
 	 }
      }
 
+  //A ridiculous hack for a legacy data format that was poorly designed
+  if (getInterdictCost() && inputFormat == "indexBased"){
+     // Previously, the interdiction variables were assumed to come first
+     // Now we assume they come second so that the lower-level variables
+     // have the same indices as in the lower level MPS file. But the
+     // auxiliary files shifted the indices, this is lunacy!
+     // The solutions is just not to use index based anymore, which never
+     // made much sense.
+     for (i = 0; i < lowerColNum; i++){
+        lowerColInd_[i] -= lowerColNum;
+     }
+  }
+  
+TERM_ENDREADAUXDATA:
+
      data_stream.close();
   
-     std::cout << "LL Data File: " << getLowerFile() << "\n";
      std::cout << "Number of LL Variables:   "
 	       << getLowerDim() << "\n\n";
+
+     // YX: throw error if invalid lower/2nd objCoeffs input 
+     if((!getLowerObjCoeffs()) || (k != lowerColNum)){
+        throw CoinError("Missing second-stage (lower-level) objective coefficient(s)",
+                       "readAuxiliaryData",
+                       "MibSModel");
+     }
+
  }
  else if(stochasticityType == "stochasticWithoutSAA"){//the format is smps necessarily
      std::string timFileName = getTimFile();
@@ -929,6 +1071,181 @@ MibSModel::readAuxiliaryData(const CoinPackedMatrix& rowMatrix,
  }
 }
 
+
+//#############################################################################
+int 
+MibSModel::writeAuxiliaryData(std::string fileName, bool wName, std::string instPath, 
+std::string cmtStr)
+{
+   //------------------------------------------------------
+   // YX: Write LL/SL problem descrition into AUX files.
+   // Write into (2nd ver.) named-based format; not support 
+   //    interdiction type yet. 
+   // Assume column and row name uniqueness.
+   // Params: fileName - rename output filw name
+   //         wName - print @NAME to file; optional 
+   //         instPath - upperFile path; use as fileName; 
+   //         cmtStr - print @COMMENT to file; optional
+   //------------------------------------------------------
+
+   int i(0), j(0);
+   long unsigned int length(0);
+   char outputVal[24];
+   std::string line;   
+   CoinFileOutput *output = 0;
+
+   // YX: empty filename: use upper MPS/LP as a default
+   if(fileName.empty()){
+      length = instPath.find_last_of("/\\");
+      fileName = instPath.substr(length + 1);
+   }
+   length = fileName.length();
+
+   // YX: assume .gz, .mps, or .lp formats
+   if(fileName.substr(length - 3) == ".gz"){
+      fileName.erase(length - 3, 3);
+      length -= 3;
+   }
+   
+   if((length > 3) && (fileName.substr(length - 4) == ".mps")){  
+      // assume upperfile in .mps format
+      line = fileName.erase(length - 4, 4);
+   }else if((length > 2) && (fileName.substr(length - 3) == ".lp")){ 
+      // assume upperfile in .lp format
+      line = fileName.erase(length - 3, 3);
+   }else{
+      // assume input has no format indicator
+      line = fileName;
+   }
+   line.append(".aux");
+
+   output = CoinFileOutput::create(line, CoinFileOutput::COMPRESS_NONE);
+
+   // YX: set system locale (copied from CoinIO)
+   // Set locale so won't get , instead of .
+   char *saveLocale = strdup(setlocale(LC_ALL, NULL));
+   setlocale(LC_ALL, "C");
+
+   // YX: write LL/SL var#, constrs#, and lower obj sense;
+   line = "@NUMVARS"; 
+   std::stringstream ss;
+   ss << std::endl << lowerDim_ << std::endl;
+   line.append(ss.str());
+   line.append("@NUMCONSTRS") ;
+   ss.clear();
+   ss.str("");
+   ss << std::endl << inputLowerRowNum_ << std::endl;
+   line.append(ss.str());
+   //line.append("@OBJSENSE");
+   //if(lowerObjSense_ < 0){
+   //   line.append("\nMAX\n");
+   //}else{
+   //   line.append("\nMIN\n");
+   //}
+   output->puts(line.c_str());
+
+   // YX: write vars with objcoeff; then constraints;
+   line = "@VARSBEGIN";
+   for(i = 0; i < lowerDim_; ++i){
+      j = lowerColInd_[i];
+      memset(outputVal, 0, sizeof outputVal);
+      CoinConvertDouble(0, 0, lowerObjSense_*lowerObjCoeffs_[i], outputVal); 
+      line.append("\n" + columnName_[j] + " " + std::string(outputVal));
+   }   
+   line.append("\n@VARSEND\n");
+   output->puts(line.c_str());
+
+   line = "@CONSTRSBEGIN";
+   for(i = 0; i < inputLowerRowNum_; ++i){
+      j = inputLowerRowInd_[i]; 
+      line.append("\n" + rowName_[j]);
+   }
+   line.append("\n@CONSTRSEND\n");
+   output->puts(line.c_str());
+
+   // YX: optional, print instance name
+   if(wName){
+      line = "@NAME";
+      line.append("\n" + fileName + "\n");
+      output->puts(line.c_str());
+   }
+
+   // YX: optional, print .mps file name
+   // ?? duplicate @NAME field
+   if(!instPath.empty()){
+      line = "@MPS";
+      line.append("\n" + fileName + ".mps\n");
+      output->puts(line.c_str());
+   }
+
+   // YX: optional, print comments
+   if(!cmtStr.empty()){
+      line = "# " + cmtStr + "\n";
+      output->puts(line.c_str());
+   }
+
+   // YX: name-based (first) format only;
+   // ---------------------------------------
+   // YX: write LL/SL N and M; prepare lower obj sense;
+   // line = "N " + std::to_string(lowerDim_) + "\n";
+   // line.append("M " + std::to_string(lowerRowNum_) + "\n");
+   // output->puts(line.c_str());
+   // memset(outputVal, 0, sizeof outputVal);
+   // CoinConvertDouble(0, 0, lowerObjSense_, outputVal);
+   // line = "OS " + std::string(outputVal) + "\n";
+   // output->puts(line.c_str());
+
+   // YX: prepare lower cols/rows/obj using indicies;
+   // line = "";
+   // for(i = 0; i < lowerDim_; ++i){
+   //    j = lowerColInd_[i]; 
+   //    line.append("LC " + columnName_[j] + "\n");
+   // }
+   // output->puts(line.c_str());
+
+   // line = "";
+   // for(i = 0; i < lowerRowNum_; ++i){
+   //    j = lowerRowInd_[i]; 
+   //    line.append("LR " + rowName_[j] + "\n");
+   // }
+   // output->puts(line.c_str());      
+
+   // line = "";
+   // for(i = 0; i < lowerDim_; ++i){
+   //    memset(outputVal, 0, sizeof outputVal);
+   //    CoinConvertDouble(0, 0, lowerObjCoeffs_[i], outputVal);
+   //    line.append("LO " + std::string(outputVal) + "\n");
+   // }
+   // output->puts(line.c_str());
+  
+   // YX: prepare interdiction cost using col indicies;
+   // if(interdictCost_){
+   //    line = "";
+   //    for(i = 0; i < lowerDim_; ++i){
+   //       memset(outputVal, 0, sizeof outputVal);
+   //       CoinConvertDouble(0, 0, interdictCost_[i], outputVal);
+   //       line.append("IC " + std::string(outputVal) + "\n");
+   //    }
+   //    output->puts(line.c_str());
+   // }
+
+   // YX: prepare interdiction budget;
+   // change to multiple rows if readAux allows
+   // if(interdictBudget_){
+   //    memset(outputVal, 0, sizeof outputVal);
+   //    CoinConvertDouble(0, 0, interdictBudget_, outputVal);
+   //    line = "IB " + std::string(outputVal) + "\n";
+   //    output->puts(line.c_str());
+   // }
+   // ---------------------------------------
+
+   // YX: write to file and end;
+   delete output;
+   setlocale(LC_ALL, saveLocale);
+   free(saveLocale);
+   return 0;   
+}  
+
 //#############################################################################
 void 
 MibSModel::loadAuxiliaryData(int lowerColNum, int lowerRowNum,
@@ -946,22 +1263,44 @@ MibSModel::loadAuxiliaryData(int lowerColNum, int lowerRowNum,
 			     const double *lColLbInLProb,
 			     const double *lColUbInLProb)
 {
-   int *copyLowerColInd = new int[lowerColNum];
-   int *copyLowerRowInd = new int[lowerRowNum];
-   double *copyLowerObjCoef = new double[lowerColNum];
-   int *copyUpperColInd = NULL;
-   int *copyUpperRowInd = NULL;
+   int problemType(MibSPar_->entry(MibSParams::bilevelProblemType));
+
+   double *copyLowerObjCoef(new double[lowerColNum]);
+   int *copyLowerColInd(new int[lowerColNum]);
+   int *copyLowerRowInd(NULL);
+   int *copyUpperColInd(NULL);
+   int *copyUpperRowInd(NULL);
    int *copyStructRowInd = NULL;
    double *copyInterdictCost = NULL;
    double *copyLColLbInLProb = NULL;
    double *copyLColUbInLProb = NULL;
 
-   if (upperColInd != NULL){
+   if (interdictCost != NULL || problemType == INTERDICT){
+       isInterdict_ = true;
+       MibSPar()->setEntry(MibSParams::bilevelProblemType, INTERDICT);
+       if (interdictCost){
+          upperColNum = lowerColNum;
+          upperRowNum = 1;
+          //lowerColNum += 1;
+          lowerRowNum += upperColNum;
+       }else{
+          assert(upperColNum == lowerColNum);
+          //lowerColNum += 1;
+          lowerRowNum += upperColNum;
+       }     
+   }else{
+      MibSPar()->setEntry(MibSParams::bilevelProblemType, GENERAL);
+   }
+
+   assert(lowerRowNum >0 && lowerColNum >0 && upperRowNum >0 && upperColNum >0);
+   assert(lowerRowInd && lowerColInd && upperRowNum && upperColInd); 
+   assert(lowerObjCoef);
+
       copyUpperColInd = new int[upperColNum];
-   }
-   if (upperRowInd != NULL){
       copyUpperRowInd = new int[upperRowNum];
-   }
+   copyLowerColInd = new int[lowerColNum];
+   copyLowerRowInd = new int[lowerRowNum];
+
    if (structRowInd != NULL){
       copyStructRowInd = new int[structRowNum];
    }
@@ -978,7 +1317,19 @@ MibSModel::loadAuxiliaryData(int lowerColNum, int lowerRowNum,
    }
 
    CoinDisjointCopyN(lowerColInd, lowerColNum, copyLowerColInd);
+   if (isInterdict_){
+      CoinDisjointCopyN(lowerRowInd, lowerRowNum - upperColNum,
+                        copyLowerRowInd);
+      CoinIotaN(copyLowerRowInd+(lowerRowNum-upperColNum), upperColNum,
+                lowerRowNum-upperColNum+upperRowNum);
+   }else{
    CoinDisjointCopyN(lowerRowInd, lowerRowNum, copyLowerRowInd);
+   }
+   
+   if (interdictCost){
+      CoinIotaN(upperColInd_, upperColNum, lowerColNum);
+   }
+   
    CoinDisjointCopyN(lowerObjCoef, lowerColNum, copyLowerObjCoef);
    if (upperColInd != NULL){
       CoinDisjointCopyN(upperColInd, upperColNum, copyUpperColInd);
@@ -1018,7 +1369,6 @@ MibSModel::loadAuxiliaryData(int lowerColNum, int lowerRowNum,
       setStructRowInd(copyStructRowInd);
    }
    if (interdictCost != NULL){
-       isInterdict_ = true;
       setInterdictBudget(interdictBudget);
       setInterdictCost(copyInterdictCost);
    }
@@ -1030,6 +1380,67 @@ MibSModel::loadAuxiliaryData(int lowerColNum, int lowerRowNum,
    }
    
 }
+
+#ifdef COINUTILS_HAS_GLPK
+//#############################################################################
+// Read an instance in GMPL format into mps and return what readGMPL()
+// returns. GLPK makes each objective of the model a free row. Such rows
+// constrain nothing, and the row indices in the auxiliary file do not count
+// them, just as they do not count the objective of an MPS file. The free
+// rows are therefore removed, so that the rows are numbered in the order in
+// which the constraints appear in the model.
+//
+// The model is read into a second CoinMpsIO with a message handler passed
+// in, because readGMPL() deletes the handler that a CoinMpsIO creates for
+// itself and leaves messageHandler() NULL.
+static int
+readGMPLWithoutFreeRows(CoinMpsIO *mps, const char *modelFile,
+			const char *dataFile)
+{
+   CoinMessageHandler handler;
+   CoinMpsIO gmpl;
+   gmpl.passInMessageHandler(&handler);
+   // Keep the names, which readProblemData() copies.
+   int rc(gmpl.readGMPL(modelFile, dataFile, true));
+   if (rc){
+      return rc;
+   }
+
+   int i(0), j(0);
+   const int numRows(gmpl.getNumRows());
+   const int numCols(gmpl.getNumCols());
+   const double infinity(gmpl.getInfinity());
+   const double *rowLb(gmpl.getRowLower());
+   const double *rowUb(gmpl.getRowUpper());
+   std::vector<int> freeRows;
+   std::vector<double> keptRowLb, keptRowUb;
+   std::vector<std::string> rowNames, colNames;
+
+   for (i = 0; i < numRows; i++){
+      if ((rowLb[i] <= -infinity) && (rowUb[i] >= infinity)){
+	 freeRows.push_back(i);
+      }else{
+	 keptRowLb.push_back(rowLb[i]);
+	 keptRowUb.push_back(rowUb[i]);
+	 rowNames.push_back(gmpl.rowName(i));
+      }
+   }
+   for (j = 0; j < numCols; j++){
+      colNames.push_back(gmpl.columnName(j));
+   }
+
+   CoinPackedMatrix matrix(*gmpl.getMatrixByCol());
+   if (!freeRows.empty()){
+      matrix.deleteRows(static_cast<int>(freeRows.size()), &freeRows[0]);
+   }
+   mps->setMpsData(matrix, infinity, gmpl.getColLower(), gmpl.getColUpper(),
+		   gmpl.getObjCoefficients(), gmpl.integerColumns(),
+		   keptRowLb.empty() ? NULL : &keptRowLb[0],
+		   keptRowUb.empty() ? NULL : &keptRowUb[0],
+		   colNames, rowNames);
+   return 0;
+}
+#endif
 
 //#############################################################################
 void 
@@ -1048,6 +1459,8 @@ MibSModel::readProblemData()
    
    int rc(-1);
    int format(MibSPar_->entry(MibSParams::upperFileFormat));
+   // YX: specify output file name;
+   std::string instName(MibSPar_->entry(MibSParams::writeInstanceFile));
 
    CoinMpsIO *mps = new CoinMpsIO;
 
@@ -1061,10 +1474,10 @@ MibSModel::readProblemData()
    case 1: // ampl/gmpl
      {
 #ifdef COINUTILS_HAS_GLPK
-       rc = mps->readGMPL(getUpperAmplModelFile().c_str(), 
-			  getUpperAmplDataFile().c_str());
+       rc = readGMPLWithoutFreeRows(mps, getUpperAmplModelFile().c_str(),
+				    getUpperAmplDataFile().c_str());
 #else
-       throw CoinError("Trying to read a GMPL file with when GMPL support is"
+       throw CoinError("Trying to read a GMPL file, but GMPL support is "
                        "not built in", "readInstance", "MibSModel");
 #endif
        break;
@@ -1143,8 +1556,6 @@ MibSModel::readProblemData()
       }
    }
    
-   CoinPackedMatrix colMatrix = *(mps->getMatrixByCol());
-
    //FIXME: MPS is always minimization, but should we be able to override?
    //FIXME: In previous version of code, objSense was only set to -1
    //       for interdiction problems...
@@ -1195,13 +1606,90 @@ MibSModel::readProblemData()
    loadProblemData(matrix, rowMatrix, varLB, varUB, objCoef, conLB, conUB, colType, 
 		   objSense, mps->getInfinity(), rowSense);
 
-   delete [] colType;
+   //Compute objective alignment
+   //In the stochastic case, lowerColInd_ and lowerObjCoeffs_ only contain
+   //the data of the first scenario (lowerDim_ counts all scenarios).
+   double normU(0.0), normL(0.0);
+   int alignDim((stochasticityType == "deterministic") ?
+		lowerDim_ : getTruncLowerDim());
+   
+   for (j = 0; j < alignDim; j++){
+      normU += objCoef_[lowerColInd_[j]]*objCoef_[lowerColInd_[j]];
+      normL += lowerObjCoeffs_[j]*lowerObjCoeffs_[j];
+   }
+   
+   normU = std::sqrt(normU);
+   normL = std::sqrt(normL);
+
+   for (j = 0; j < alignDim; j++){
+      objAlignment_ += objCoef_[lowerColInd_[j]]*lowerObjCoeffs_[j];
+   }
+   
+   objAlignment_ /= normU*normL;
+
    delete [] varLB;
    delete [] varUB;
    delete [] conLB;
    delete [] conUB;
    delete [] objCoef;
 
+   // YX: Write files when the param has a string input:
+   // (also processed in the write function)
+   //    Empty input: use the MPS file name and write AUX only
+   //    Nonempty input: use the input name and write MPS + AUX files
+   if(instName.compare("PARAM_NOTSET") != 0){
+      if(stochasticityType != "deterministic"){
+         delete mps;
+         throw CoinError("Writing instance files is only supported for deterministic instances",
+               "readProblemData",
+               "MibSModel");
+      }
+      if(instName.compare("-") == 0){
+         instName.clear(); // YX: param found; reset name
+      }
+      if(!instName.empty()){
+         // YX: write MPS using CoinIO function; filename truncated @NAME 
+         j = (int) instName.length();
+         if((j > 3) || (instName.substr(j - 3).compare(".lp") == 0)){
+            CoinLpIO *lp = new CoinLpIO;
+            lp->setLpDataWithoutRowAndColNames(*(mps->getMatrixByCol()),
+                                               mps->getColLower(),
+                                               mps->getColUpper(),
+                                               mps->getObjCoefficients(),
+                                               colType, mps->getRowLower(),
+                                               mps->getRowUpper());
+            //lp->setLpDataRowAndColNames(rowName_, columnName_);
+            lp->writeLp(instName.c_str());
+         }
+         if((j <= 3) || (instName.substr(j - 3).compare("mps") != 0)){
+            instName.append(".mps"); 
+         }
+         rc = mps->writeMps(instName.c_str());
+         if(rc){
+            delete mps;
+            throw CoinError("Unable to write instance",
+                  "writeInstanceMPS",
+                  "MibSModel");
+         }
+      }
+      // YX: optional comments; add to param later?
+      // std::string cmtStr = "Testing writeAuxiliaryData funtion.";
+      // rc = writeAuxiliaryData(instName, true, getUpperFile(), cmtStr);
+      rc = writeAuxiliaryData(instName, true, getUpperFile());
+      if(rc){
+            delete mps;
+            throw CoinError("Unable to write instance auxiliary file",
+                  "writeInstanceAUX",
+                  "MibSModel");
+      }
+
+      delete mps;
+      delete [] colType;
+      printf("Exit after mps/aux files are successfully written\n");
+      exit(0);
+   }
+
+   delete [] colType;
    delete mps;
 }
 
@@ -1758,16 +2246,16 @@ MibSModel::solveRestrictedPH(const CoinPackedMatrix& matrix,
     modelResPH->MibSPar()->setEntry(MibSParams::useBoundCut, false);
     modelResPH->MibSPar()->setEntry(MibSParams::branchStrategy, MibSBranchingStrategyLinking);
     modelResPH->MibSPar()->setEntry(MibSParams::bilevelCutTypes, 0);
-    modelResPH->MibSPar()->setEntry(MibSParams::useBendersCut, PARAM_OFF);
+    modelResPH->MibSPar()->setEntry(MibSParams::useBendersInterdictionCut, PARAM_OFF);
     modelResPH->MibSPar()->setEntry(MibSParams::useNoGoodCut, PARAM_OFF);
-    modelResPH->MibSPar()->setEntry(MibSParams::useGeneralNoGoodCut, PARAM_OFF);
-    modelResPH->MibSPar()->setEntry(MibSParams::useTypeIC, PARAM_OFF);
-    modelResPH->MibSPar()->setEntry(MibSParams::useTypeWatermelon, PARAM_OFF);
-    modelResPH->MibSPar()->setEntry(MibSParams::useTypeHypercubeIC, PARAM_ON);
-    modelResPH->MibSPar()->setEntry(MibSParams::useTypeTenderIC, PARAM_OFF);
-    modelResPH->MibSPar()->setEntry(MibSParams::useTypeHybridIC, PARAM_OFF);
-    modelResPH->MibSPar()->setEntry(MibSParams::useIncObjCut, PARAM_OFF);
-    modelResPH->MibSPar()->setEntry(MibSParams::usePureIntegerCut, PARAM_OFF);
+    modelResPH->MibSPar()->setEntry(MibSParams::useGeneralizedNoGoodCut, PARAM_OFF);
+    modelResPH->MibSPar()->setEntry(MibSParams::useImprovingSolutionIC, PARAM_OFF);
+    modelResPH->MibSPar()->setEntry(MibSParams::useImprovingDirectionIC, PARAM_OFF);
+    modelResPH->MibSPar()->setEntry(MibSParams::useHypercubeIC, PARAM_ON);
+    modelResPH->MibSPar()->setEntry(MibSParams::useTenderIC, PARAM_OFF);
+    modelResPH->MibSPar()->setEntry(MibSParams::useHybridIC, PARAM_OFF);
+    modelResPH->MibSPar()->setEntry(MibSParams::useBendersBinaryCut, PARAM_OFF);
+    modelResPH->MibSPar()->setEntry(MibSParams::useIntegerNoGoodCut, PARAM_OFF);
     modelResPH->MibSPar()->setEntry(MibSParams::useNewPureIntCut, false);
     modelResPH->MibSPar()->setEntry(MibSParams::solveSecondLevelWhenXYVarsInt, PARAM_ON);
     modelResPH->MibSPar()->setEntry(MibSParams::solveSecondLevelWhenXVarsInt, PARAM_OFF);
@@ -1912,16 +2400,16 @@ MibSModel::solveRestrictedPH(const CoinPackedMatrix& matrix,
   modelResPH->MibSPar()->setEntry(MibSParams::useBoundCut, false);
   modelResPH->MibSPar()->setEntry(MibSParams::branchStrategy, MibSBranchingStrategyLinking);
   modelResPH->MibSPar()->setEntry(MibSParams::bilevelCutTypes, 0);
-  modelResPH->MibSPar()->setEntry(MibSParams::useBendersCut, PARAM_OFF);
+  modelResPH->MibSPar()->setEntry(MibSParams::useBendersInterdictionCut, PARAM_OFF);
   modelResPH->MibSPar()->setEntry(MibSParams::useNoGoodCut, PARAM_OFF);
-  modelResPH->MibSPar()->setEntry(MibSParams::useGeneralNoGoodCut, PARAM_OFF);
-  modelResPH->MibSPar()->setEntry(MibSParams::useTypeIC, PARAM_OFF);
-  modelResPH->MibSPar()->setEntry(MibSParams::useTypeWatermelon, PARAM_OFF);
-  modelResPH->MibSPar()->setEntry(MibSParams::useTypeHypercubeIC, PARAM_ON);
-  modelResPH->MibSPar()->setEntry(MibSParams::useTypeTenderIC, PARAM_OFF);
-  modelResPH->MibSPar()->setEntry(MibSParams::useTypeHybridIC, PARAM_OFF);
-  modelResPH->MibSPar()->setEntry(MibSParams::useIncObjCut, PARAM_OFF);
-  modelResPH->MibSPar()->setEntry(MibSParams::usePureIntegerCut, PARAM_OFF);
+  modelResPH->MibSPar()->setEntry(MibSParams::useGeneralizedNoGoodCut, PARAM_OFF);
+  modelResPH->MibSPar()->setEntry(MibSParams::useImprovingSolutionIC, PARAM_OFF);
+  modelResPH->MibSPar()->setEntry(MibSParams::useImprovingDirectionIC, PARAM_OFF);
+  modelResPH->MibSPar()->setEntry(MibSParams::useHypercubeIC, PARAM_ON);
+  modelResPH->MibSPar()->setEntry(MibSParams::useTenderIC, PARAM_OFF);
+  modelResPH->MibSPar()->setEntry(MibSParams::useHybridIC, PARAM_OFF);
+  modelResPH->MibSPar()->setEntry(MibSParams::useBendersBinaryCut, PARAM_OFF);
+  modelResPH->MibSPar()->setEntry(MibSParams::useIntegerNoGoodCut, PARAM_OFF);
   modelResPH->MibSPar()->setEntry(MibSParams::useNewPureIntCut, false);
   modelResPH->MibSPar()->setEntry(MibSParams::solveSecondLevelWhenXYVarsInt, PARAM_ON);
   modelResPH->MibSPar()->setEntry(MibSParams::solveSecondLevelWhenXVarsInt, PARAM_OFF);
@@ -2124,16 +2612,16 @@ MibSModel::solvePHProb(const CoinPackedMatrix& rowMatrix, const double *varLB,
     //saharPH: it is dependent on the problem
     //pHModel->MibSPar()->setEntry(MibSParams::branchStrategy, MibSBranchingStrategyLinking);
     pHModel->MibSPar()->setEntry(MibSParams::bilevelCutTypes, 0);
-    pHModel->MibSPar()->setEntry(MibSParams::useBendersCut, PARAM_OFF);
+    pHModel->MibSPar()->setEntry(MibSParams::useBendersInterdictionCut, PARAM_OFF);
     pHModel->MibSPar()->setEntry(MibSParams::useNoGoodCut, PARAM_OFF);
-    pHModel->MibSPar()->setEntry(MibSParams::useGeneralNoGoodCut, PARAM_OFF);
-    pHModel->MibSPar()->setEntry(MibSParams::useTypeIC, PARAM_OFF);
-    pHModel->MibSPar()->setEntry(MibSParams::useTypeWatermelon, PARAM_OFF);
-    pHModel->MibSPar()->setEntry(MibSParams::useTypeHypercubeIC, PARAM_ON);
-    pHModel->MibSPar()->setEntry(MibSParams::useTypeTenderIC, PARAM_OFF);
-    pHModel->MibSPar()->setEntry(MibSParams::useTypeHybridIC, PARAM_OFF);
-    pHModel->MibSPar()->setEntry(MibSParams::useIncObjCut, PARAM_OFF);
-    pHModel->MibSPar()->setEntry(MibSParams::usePureIntegerCut, PARAM_OFF);
+    pHModel->MibSPar()->setEntry(MibSParams::useGeneralizedNoGoodCut, PARAM_OFF);
+    pHModel->MibSPar()->setEntry(MibSParams::useImprovingSolutionIC, PARAM_OFF);
+    pHModel->MibSPar()->setEntry(MibSParams::useImprovingDirectionIC, PARAM_OFF);
+    pHModel->MibSPar()->setEntry(MibSParams::useHypercubeIC, PARAM_ON);
+    pHModel->MibSPar()->setEntry(MibSParams::useTenderIC, PARAM_OFF);
+    pHModel->MibSPar()->setEntry(MibSParams::useHybridIC, PARAM_OFF);
+    pHModel->MibSPar()->setEntry(MibSParams::useBendersBinaryCut, PARAM_OFF);
+    pHModel->MibSPar()->setEntry(MibSParams::useIntegerNoGoodCut, PARAM_OFF);
     pHModel->MibSPar()->setEntry(MibSParams::useNewPureIntCut, false);
     pHModel->MibSPar()->setEntry(MibSParams::solveSecondLevelWhenXYVarsInt, PARAM_ON);
     pHModel->MibSPar()->setEntry(MibSParams::solveSecondLevelWhenXVarsInt, PARAM_OFF);
@@ -3004,26 +3492,7 @@ MibSModel::setUpEvalModels(CoinPackedMatrix *matrixG2, double *optSol,
     }
     
 
-    if (feasCheckSolver == "Cbc"){
-	nSolver = new OsiCbcSolverInterface();
-    }else if (feasCheckSolver == "SYMPHONY"){
-#ifdef MIBS_HAS_SYMPHONY
-	nSolver = new OsiSymSolverInterface();
-#else
-	throw CoinError("SYMPHONY chosen as solver, but it has not been enabled",
-			"setUpEvalModels", "MibSModel");
-#endif
-    }else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
-	nSolver = new OsiCpxSolverInterface();
-#else
-	throw CoinError("CPLEX chosen as solver, but it has not been enabled",
-			"setUpEvalModels", "MibSModel");
-#endif
-    }else{
-	throw CoinError("Unknown solver chosen",
-			"setUpModel", "MibsBilevel");
-    }
+    nSolver = createFeasCheckSolver();
 
     nSolver->loadProblem(*coefMatrix, colLb, colUb,
 			 objCoeffs, rowLb, rowUb);
@@ -3116,16 +3585,16 @@ MibSModel::solveSAA(const CoinPackedMatrix& matrix,
     modelSAA->MibSPar()->setEntry(MibSParams::branchStrategy, MibSBranchingStrategyLinking);
     //modelSAA->MibSPar()->setEntry(MibSParams::branchStrategy, MibSBranchingStrategyFractional);
     modelSAA->MibSPar()->setEntry(MibSParams::bilevelCutTypes, 0);
-    modelSAA->MibSPar()->setEntry(MibSParams::useBendersCut, PARAM_OFF);
+    modelSAA->MibSPar()->setEntry(MibSParams::useBendersInterdictionCut, PARAM_OFF);
     modelSAA->MibSPar()->setEntry(MibSParams::useNoGoodCut, PARAM_OFF);
-    modelSAA->MibSPar()->setEntry(MibSParams::useGeneralNoGoodCut, PARAM_OFF);
-    modelSAA->MibSPar()->setEntry(MibSParams::useTypeIC, PARAM_OFF);
-    modelSAA->MibSPar()->setEntry(MibSParams::useTypeWatermelon, PARAM_OFF);
-    modelSAA->MibSPar()->setEntry(MibSParams::useTypeHypercubeIC, PARAM_ON);
-    modelSAA->MibSPar()->setEntry(MibSParams::useTypeTenderIC, PARAM_OFF);
-    modelSAA->MibSPar()->setEntry(MibSParams::useTypeHybridIC, PARAM_OFF);
-    modelSAA->MibSPar()->setEntry(MibSParams::useIncObjCut, PARAM_OFF);
-    modelSAA->MibSPar()->setEntry(MibSParams::usePureIntegerCut, PARAM_OFF);
+    modelSAA->MibSPar()->setEntry(MibSParams::useGeneralizedNoGoodCut, PARAM_OFF);
+    modelSAA->MibSPar()->setEntry(MibSParams::useImprovingSolutionIC, PARAM_OFF);
+    modelSAA->MibSPar()->setEntry(MibSParams::useImprovingDirectionIC, PARAM_OFF);
+    modelSAA->MibSPar()->setEntry(MibSParams::useHypercubeIC, PARAM_ON);
+    modelSAA->MibSPar()->setEntry(MibSParams::useTenderIC, PARAM_OFF);
+    modelSAA->MibSPar()->setEntry(MibSParams::useHybridIC, PARAM_OFF);
+    modelSAA->MibSPar()->setEntry(MibSParams::useBendersBinaryCut, PARAM_OFF);
+    modelSAA->MibSPar()->setEntry(MibSParams::useIntegerNoGoodCut, PARAM_OFF);
     modelSAA->MibSPar()->setEntry(MibSParams::useNewPureIntCut, false);
     modelSAA->MibSPar()->setEntry(MibSParams::solveSecondLevelWhenXYVarsInt, PARAM_ON);
     modelSAA->MibSPar()->setEntry(MibSParams::solveSecondLevelWhenXVarsInt, PARAM_OFF);
@@ -3523,7 +3992,7 @@ MibSModel::greatestCommonDivisor(int number1, int number2)
 //#############################################################################
 void
 MibSModel::loadProblemData(const CoinPackedMatrix& matrix,
-			   const CoinPackedMatrix& rowMatrix,
+			   const CoinPackedMatrix& inputRowMatrix,
 			   const double* colLB, const double* colUB,   
 			   const double* obj, const double* rowLB,
 			   const double* rowUB, const char *types,
@@ -3534,7 +4003,6 @@ MibSModel::loadProblemData(const CoinPackedMatrix& matrix,
    //AS A "GENERAL" PROBLEM.  FOR NOW, IT'S OK SINCE WE ONLY
    //DO THIS FROM KNAP SOLVER, WHICH SHOULD SET THIS ITSELF.
 
-    int numRows(0), numCols(0);
     int numScenarios(getNumScenarios());
 
     std::string stochasticityType(MibSPar_->entry
@@ -3544,43 +4012,15 @@ MibSModel::loadProblemData(const CoinPackedMatrix& matrix,
 
     int problemType(MibSPar_->entry(MibSParams::bilevelProblemType));
 
-    int isSMPSFormat(MibSPar_->entry(MibSParams::isSMPSFormat));
-
     if(stochasticityType == "deterministic"){
 	numScenarios_ = 1;
     }
 
-    if(stochasticityType == "deterministic"){
-
-        //int i(0);
-
-	if(isInterdict_ == true){
-	    if(problemType == PARAM_NOTSET){
-		MibSPar()->setEntry(MibSParams::bilevelProblemType, INTERDICT);
-	    }
-	    else if(problemType == GENERAL){
-		std::cout << "Wrong value for MibSProblemType. Automatically modifying its value." << std::endl;
-		MibSPar()->setEntry(MibSParams::bilevelProblemType, INTERDICT);
-	    }
-	}
-	else{
-	    if(problemType == PARAM_NOTSET){
-		MibSPar()->setEntry(MibSParams::bilevelProblemType, GENERAL);
-	    }
-	    else if(problemType == INTERDICT){
-		std::cout << "Wrong value for MibSProblemType. Automatically modifying its value." << std::endl;
-		MibSPar()->setEntry(MibSParams::bilevelProblemType, GENERAL);
-	    }
-	}
-
-	problemType = MibSPar_->entry(MibSParams::bilevelProblemType);
-
-	numRows = matrix.getNumRows();
-	numCols = matrix.getNumCols();
-    }
-  
-   int i(0), j(0);
-   int beg(0);
+   int i(0), j(0), k(0), start(0), end(0), beg(0);
+   
+   bool matType = matrix.isColOrdered(); // YX: check input matrix orientation
+   int inputNumRows = matrix.getNumRows(); // YX: to diff from #eqConstrs
+   int numCols = matrix.getNumCols();
 
    double *varLB(NULL);  
    double *varUB(NULL);  
@@ -3589,16 +4029,120 @@ MibSModel::loadProblemData(const CoinPackedMatrix& matrix,
    double *objCoef(NULL);
    char   *colType(NULL);
 
+   CoinPackedMatrix rowMatrix;
    CoinPackedMatrix *newMatrix = NULL;
+   CoinPackedMatrix *matrix1 = NULL; // YX: w/ appended equality constrs
 
-   //switch (problemType){
+   // YX: note that MibS defaults to using a column matrix.
+   if(!matType){
+      throw CoinError("Expect a column-oriented matrix. Try matrix.reverseOrdering() before loading the matrix.", 
+         "loadProblemData", "MibSModel");
+   }
       
-       //case 0:
+   // --- prepare for equality constraints (if any) ---
 
-   if((stochasticityType != "deterministic") ||
-      (problemType == 0) || (interdictCost_ == NULL)){
+   // YX: copy original row info for writeAux
+   // In the stochastic case, lowerRowInd_ only contains the lower-level rows
+   // of a single scenario (lowerRowNum_ is the number for all scenarios)
+   inputLowerRowNum_ = (stochasticityType == "deterministic") ?
+      lowerRowNum_ : getTruncLowerRowNum();
+   inputLowerRowInd_ = new int[inputLowerRowNum_];
+   CoinDisjointCopyN(lowerRowInd_, inputLowerRowNum_, inputLowerRowInd_);
+
+   // YX: check if any equality/range constraint exists, modify row bounds, and 
+   //    append the splited constraint to the end with sense ">=";
+   int numRows(inputNumRows);
+   std::vector<int> rngConstrInd;
+   std::vector<char> rowSenseVec(rowSense, rowSense+inputNumRows);
+   std::vector<int> lowerRowIndVec(lowerRowInd_, lowerRowInd_+inputLowerRowNum_);
+   std::vector<double> rowLBVec(rowLB, rowLB+inputNumRows);
+   std::vector<double> rowUBVec(rowUB, rowUB+inputNumRows);
+   bool emptySLMat(false);
+
+   // The deterministic equivalent of a stochastic problem is built below
+   // from the data of a single scenario, whose rows are used as is.
+   if(stochasticityType == "deterministic"){
+      for(i = 0; i < inputNumRows; i++){
+         if((rowSense[i] == 'E') || (rowSense[i] == 'R')){
+            for(j = 0; j < inputLowerRowNum_; j++){
+               if(inputLowerRowInd_[j] == i){
+                  lowerRowIndVec.push_back(numRows);
+                  lowerRowNum_ ++; // YX: modifying lowerRowNum_ 
+                  break;  
+               } 
+            }
+            rowLBVec.push_back(rowLBVec[i]);
+            rowUBVec.push_back(infinity);
+            rowLBVec[i] = -1 * infinity;
+            rowSenseVec[i] = 'L';
+            rowSenseVec.push_back('G');
+            
+            rngConstrInd.push_back(i);
+            numRows ++;
+         }
+      }
+   
+      // YX: add a trivial row as placeholder if no explicit lower rows
+      if(lowerRowNum_ <= 0){
+         emptySLMat = true;
+         lowerRowIndVec.push_back(numRows);
+         lowerRowNum_ ++;
+
+         // -inf <= y_0 <= UB of y_0
+         rowLBVec.push_back(-1 * infinity);
+         rowUBVec.push_back(colUB[lowerColInd_[0]]);
+         rowSenseVec.push_back('L');
+         numRows ++;
+      } 
+   
+      // YX: debug only
+      assert(lowerRowNum_ == (int) lowerRowIndVec.size());
+      assert(numRows - inputNumRows ==
+             ((int)rngConstrInd.size() + (int)emptySLMat)); 
+   }
+
+   // YX: add rows to the problem matrix and link pointers to vectors 
+   if(numRows > inputNumRows){
+      matrix1 = new CoinPackedMatrix();
+      matrix1->copyOf(matrix);
+      matrix1->reverseOrdering();
+
+      rowMatrix = matrix;
+      rowMatrix.reverseOrdering();
+      const double * matElements = rowMatrix.getElements();
+      const int * matIndices = rowMatrix.getIndices();
+      const int * matStarts = rowMatrix.getVectorStarts();
+
+      for(i = 0; i < numRows-inputNumRows-(int)emptySLMat; i++){
+         CoinPackedVector row;
+         k = rngConstrInd[i];
+         start = matStarts[k];
+         end = start + rowMatrix.getVectorSize(k);
+         for(j = start; j < end; j++){
+            row.insert(matIndices[j], matElements[j]);
+         }
+         matrix1->appendRow(row);
+      }
+
+      if(emptySLMat){
+         CoinPackedVector row;
+         row.insert(lowerColInd_[0], 1.0);
+         matrix1->appendRow(row);
+      }
+
+      matrix1->reverseOrdering();
+      
+      rowSense = rowSenseVec.data();
+      rowLB = rowLBVec.data();
+      rowUB = rowUBVec.data();
+      lowerRowInd_ = new int[lowerRowNum_];
+      CoinDisjointCopyN(lowerRowIndVec.data(), lowerRowNum_, lowerRowInd_);
+   }
+
+   if((stochasticityType != "deterministic") || (problemType == GENERAL)){
 
       if(stochasticityType == "deterministic"){
+      // TODO Change structRowInd_ to be an indicator vector
 	  if (!structRowInd_){
 	      structRowInd_ = new int[numRows];
 	      CoinIotaN(structRowInd_, numRows, 0);
@@ -3606,8 +4150,12 @@ MibSModel::loadProblemData(const CoinPackedMatrix& matrix,
 	  }
 	  
 	  //Make copies of the data
+      if(matrix1){
+         newMatrix = matrix1;
+      }else{
 	  newMatrix = new CoinPackedMatrix();
           *newMatrix = matrix;
+      }
 
 	  varLB = new double [numCols];
 	  varUB = new double [numCols];
@@ -3691,7 +4239,7 @@ MibSModel::loadProblemData(const CoinPackedMatrix& matrix,
 	  newMatrix = new CoinPackedMatrix(false, 0, 0);
 	  newMatrix->setDimensions(0, numCols);
 	  for(i = 0; i < numURows; i++){
-	      newMatrix->appendRow(rowMatrix.getVector(i));
+	      newMatrix->appendRow(inputRowMatrix.getVector(i));
 	  }
 
 	  for(i = 0; i < numScenarios; i++){
@@ -3777,33 +4325,29 @@ MibSModel::loadProblemData(const CoinPackedMatrix& matrix,
       //------------------------------------------------------
       
       double * intCosts = getInterdictCost();
-      int numInterdictNZ(0);
-      //FIXME: ALLOW MORE THAN ONE ROW
-      int auxULRows(1);
+
+      // Interdiction variables are already added
+      numCols = intCosts ? numCols:numCols/2;
+
+      int auxULRows(intCosts ? 1:0);
       int interdictRows(numCols);
       int auxRows(auxULRows + interdictRows);
       int numTotalCols(0), numTotalRows(0);
       //int numAuxCols(2 * numCols);
       int numAuxCols(1);
       //int numAuxCols(0);//this breaks orig interdiction cut
-      int i(0);
       
       //FIXME:  NEED TO CHANGE THIS AROUND
       //maxAuxCols_ = numAuxCols;
       
-      for(i = 0; i < numCols; i++){
-	 if((intCosts[i] > etol_) || (intCosts[i] < - etol_)){
-	    numInterdictNZ++;
-	 }
-      }
-      
-      numTotalCols = 2 * numCols + numAuxCols;
+      numTotalCols = 2*numCols + numAuxCols;
       numTotalRows = numRows + auxRows;
       
-      int structRows(numTotalRows - interdictRows);
-      structRowInd_ = new int[structRows];
-      CoinIotaN(structRowInd_, structRows, 0);
-      structRowNum_ = structRows;
+      if (!structRowInd_){
+         structRowNum_ = numTotalRows - interdictRows;
+         structRowInd_ = new int[structRowNum_];
+         CoinIotaN(structRowInd_, structRowNum_, 0);
+      }
       
       varLB = new double [numTotalCols];
       varUB = new double [numTotalCols];
@@ -3811,11 +4355,12 @@ MibSModel::loadProblemData(const CoinPackedMatrix& matrix,
       conLB = new double [numTotalRows];
       conUB = new double [numTotalRows];
       
-      CoinDisjointCopyN(colLB, numCols, varLB + numCols);
-      CoinDisjointCopyN(colUB, numCols, varUB + numCols);
-
-      CoinFillN(varLB, numCols, 0.0); 
-      CoinFillN(varUB, numCols, 1.0); 
+      CoinDisjointCopyN(colLB, numCols + (intCosts ? 0:numCols), varLB);
+      CoinDisjointCopyN(colUB, numCols + (intCosts ? 0:numCols), varUB);
+      if (intCosts) {
+         CoinFillN(varLB+numCols, numCols, 0.0); 
+         CoinFillN(varUB+numCols, numCols, 1.0);
+      }
    
       CoinFillN(varLB + 2 * numCols, numAuxCols, 0.0); 
       CoinFillN(varUB + 2 * numCols, numAuxCols, 1.0);
@@ -3824,21 +4369,29 @@ MibSModel::loadProblemData(const CoinPackedMatrix& matrix,
       CoinDisjointCopyN(rowUB, numRows, conUB + auxULRows);
       
       /* Add interdiction budget row */
+      if (intCosts){
       CoinFillN(conLB, auxULRows, - 1 * infinity);
       CoinFillN(conUB, auxULRows, getInterdictBudget());
+      }
       
-      /* Add VUB rows */
+      /* Add bounds for VUB rows */
       CoinFillN(conLB + (numTotalRows - interdictRows), 
 		interdictRows, - 1 * infinity);
-      CoinDisjointCopyN(colUB, interdictRows, conUB + (numTotalRows - interdictRows));
+      CoinDisjointCopyN(colUB, interdictRows, conUB +
+                        (numTotalRows - interdictRows));
       
       objCoef = new double [numTotalCols];
       CoinZeroN(objCoef, numTotalCols);
-      //This is a work-around because the MPS files in our test set have the lower-level
-      //objective instead of the upper level one
+      //This is a work-around because the MPS files in our test set have the
+      //lower-level objective instead of the upper level one
+      if (intCosts){
       for (j = 0; j < numCols; j++){ 
-	 objCoef[j + numCols] = -obj[j];
+            objCoef[j] = -obj[j];
       }
+      }else{
+         CoinDisjointCopyN(obj, numTotalCols - numAuxCols, objCoef);
+      }
+      
       
       //------------------------------------------------------
       // Set colType_
@@ -3846,11 +4399,13 @@ MibSModel::loadProblemData(const CoinPackedMatrix& matrix,
       
       colType = new char [numTotalCols];   
       
-      for(j = 0; j < numCols; ++j) {
+      CoinDisjointCopyN(types, numCols+(intCosts ? 0:numCols), colType);
+      
+      if (intCosts) {
+         for(j = numCols; j < 2*numCols; ++j) {
 	 colType[j] = 'B';
       }
-      
-      CoinDisjointCopyN(types, numCols, colType + numCols);
+      }
       
       /* Auxilliary indicator columns, used later*/
       
@@ -3858,8 +4413,11 @@ MibSModel::loadProblemData(const CoinPackedMatrix& matrix,
 	 colType[j + 2 * numCols] = 'B';
       }
        
-      CoinPackedMatrix rowMatrix;
+      if(matrix1){
+         rowMatrix = *matrix1;
+      }else{
       rowMatrix = matrix;
+      }
       rowMatrix.reverseOrdering();
       const double * matElements = rowMatrix.getElements();
       const int * matIndices = rowMatrix.getIndices();
@@ -3867,16 +4425,17 @@ MibSModel::loadProblemData(const CoinPackedMatrix& matrix,
       
       newMatrix = new CoinPackedMatrix(false, 0, 0);
       newMatrix->setDimensions(0, numTotalCols);
-      int start(0), end(0), tmp(0), index(0);
+      int start(0), end(0);
       
       /* Add interdiction budget row */
-      
+      if (intCosts){
       for(i = 0; i < auxULRows; i++){
 	 CoinPackedVector row;
 	 for(j = 0; j < numCols; j++){
-	    row.insert(j, intCosts[j]);
+               row.insert(j+numCols, intCosts[j]);
 	 }
 	 newMatrix->appendRow(row);
+      }
       }
       
       /* lower-level rows */
@@ -3886,46 +4445,42 @@ MibSModel::loadProblemData(const CoinPackedMatrix& matrix,
 	 start = matStarts[i];
 	 end = start + rowMatrix.getVectorSize(i);
 	 for(j = start; j < end; j++){
-	    index = matIndices[j] + numCols;
-	    row.insert(index, matElements[j]);
+	    row.insert(matIndices[j], matElements[j]);
 	 }
 	 newMatrix->appendRow(row);
       }
       
-      /* Add VUB rows */
+      /* Add VUB rows (we assume here that all lower-level variables come 
+         first and then all interdiction */
       
       for (i = 0; i < numCols; i++){
 	 CoinPackedVector row;
-	 row.insert(i, colUB[i]);
-	 row.insert(i + numCols, 1.0);
+	 row.insert(i + numCols, colUB[i]);
+	 row.insert(i, 1.0);
 	 newMatrix->appendRow(row);
+         //lowerRowInd_[numRows+i];
       }
       
       newMatrix->reverseOrdering();
       
-      setUpperDim(numCols);
-      setUpperRowNum(1);
-
-      int *upperColInd = new int[numCols];
-      int *upperRowInd = new int[1];      
-      CoinIotaN(upperColInd, numCols, 0);
-      upperRowInd[0] = 0;
-
       origRowSense_ = new char[numTotalRows];
       CoinDisjointCopyN(rowSense, numRows, origRowSense_ + auxULRows);
       CoinFillN(origRowSense_, auxULRows, 'L');
       CoinFillN(origRowSense_ + (numTotalRows - interdictRows),
 		interdictRows, 'L');
 
-      setUpperColInd(upperColInd);
-      setUpperRowInd(upperRowInd);
+      if (intCosts){
+         upperColInd_ = new int[numCols];
+         CoinIotaN(upperColInd_, numCols, numCols);
+         upperDim_ = numCols;
+         upperRowInd_ = new int[1];
+         upperRowInd_[0] = 0;
+         upperRowNum_ = 1;
+      }
       
       // store the indices of the structural constraints
       //for(i = 0; i < interdictRows; i++)
       //	vubRowInd_[i] = lowerRowInd_[numTotalRows - interdictRows + i];
-      
-      //break;
-      
    }
 
    setColMatrix(newMatrix);   
@@ -4003,10 +4558,7 @@ MibSModel::loadProblemData(const CoinPackedMatrix& matrix,
    //checkProblemType(); // checks if MibS can solve problem entered
    setProblemType(); //determine the type of MIBLP
    //determine the list of first-stage variables participate in second-stage constraints
-   setRequiredFixedList(newMatrix);
-   if((stochasticityType == "deterministic") || (stochasticityType == "stochasticWithoutSAA")){
-       instanceStructure(newMatrix, conLB, conUB, rowSense);
-   }
+   setVarTypes();
 }
 
 //#############################################################################
@@ -4246,36 +4798,6 @@ MibSModel::setupSelf()
    
    bcpsMessageHandler_->setLogLevel(broker_->getMsgLevel());
    blisMessageHandler_->setLogLevel(broker_->getMsgLevel());
-   
-   if (broker_->getMsgLevel() > 0) {
-      
-      //std::cout << "**** getProcType = " << broker_->getProcType() << std::endl;
-      
-      if (broker_->getMsgLevel() > 0) {
-	 if (broker_->getProcRank() == broker_->getMasterRank()) {
-	    if (strcmp(BCPS_VERSION, "trunk")){
-	       std::cout << "==  Bcps Version: " << BCPS_VERSION << std::endl;
-	    }else{
-	       std::cout << "==  Bcps Version: Trunk (unstable)" << std::endl;
-	    }
-#ifdef BCPS_SVN_REV
-	    std::cout << "==  Bcps Revision Number: " << BCPS_SVN_REV
-	        << std::endl;
-#endif
-	    if (strcmp(BLIS_VERSION, "trunk")){
-	       std::cout << "==  Blis Version: " << BLIS_VERSION << std::endl;
-	    }else{
-	       std::cout << "==  Blis Version: Trunk (unstable)" << std::endl;
-	    }
-#ifdef BLIS_SVN_REV
-	    std::cout << "==  Blis Revision Number: " << BLIS_SVN_REV
-	        << std::endl;
-#endif
-	    std::cout << std::endl;
-	 }
-      }
-      
-   }
    
    std::string dataFile(AlpsPar_->entry(AlpsParams::instance));
 
@@ -4626,6 +5148,16 @@ MibSModel::setupSelf()
    // Add cut generators.
    //------------------------------------------------------
    
+   if (MibSPar_->entry(MibSParams::miblpCutStrategy) != BRANCHONLY){
+
+      MibSCutGenerator *cg = new MibSCutGenerator(this);
+
+      cg->setStrategy(BlisCutStrategyPeriodic);
+      cg->setCutGenerationFreq(1);  // Generate cuts at every node
+      
+      addCutGenerator(cg);
+
+   }
    
    //----------------------------------
    // Add probe cut generator.
@@ -4875,13 +5407,13 @@ MibSModel::findIndex(int index, int size, int * indices)
   bool found(false);
 
   for(i = 0; i < size; i++){
-    if(indices[i] == index)
+    if(indices[i] == index){
       found = true;
+      break;
+    }
   }
 
   return found;
-
-
 }
 
 //#############################################################################
@@ -4998,6 +5530,108 @@ MibSModel::userFeasibleSolution(const double * solution, bool &userFeasible)
 }
 
 //#############################################################################
+int
+MibSModel::findBranchingCandidates(const double *solution, bool *candidate)
+{
+    const double *lower = solver()->getColLower();
+    const double *upper = solver()->getColUpper();
+    int numCols = getNumCols();
+    int i, numCands(0);
+
+    MibSBranchingStrategy branchPar = static_cast<MibSBranchingStrategy>
+       (MibSPar_->entry(MibSParams::branchStrategy));
+
+    // Which kinds of integer variables are fractional
+    bool fractionalVar(false), fractionalLinkingVar(false);
+    bool fractionalLowerVar(false);
+    for (i = 0; i < numCols; ++i) {
+       if (colType_[i] == 'C' ||
+           fabs(floor(solution[i] + 0.5) - solution[i]) <= etol_){
+          continue;
+       }
+       fractionalVar = true;
+       if (varType_[i] == MibSVarLinking){
+          fractionalLinkingVar = true;
+       }else if (varType_[i] == MibSVarLower){
+          fractionalLowerVar = true;
+       }
+    }
+
+    // With an integral solution there is nothing fractional to branch on.
+    // A cut may separate the solution; if none does, branching on a linking
+    // variable that is not fixed still removes it from one of the children
+    // (the branching object branches on x <= v and x >= v + 1 at an
+    // integral value v). Once all linking variables are fixed, the
+    // upper-bound problem is solved and the node is pruned instead
+    // (MibSBilevel::checkBilevelFeasibility).
+    if (!fractionalVar){
+       branchPar = MibSBranchingStrategyLinking;
+    }
+
+    for (i = 0; i < numCols; ++i) {
+       candidate[i] = false;
+       if (colType_[i] == 'C'){
+          continue;
+       }
+       bool isFractional = fabs(floor(solution[i] + 0.5) - solution[i]) > etol_;
+       switch (branchPar){
+        case MibSBranchingStrategyLinking:
+          // Fractional linking variables first, then the other linking
+          // variables that are not fixed; once all linking variables are
+          // fixed, any fractional variable
+          if (bS_->isLinkVarsFixed_){
+             candidate[i] = isFractional;
+          }else if (varType_[i] == MibSVarLinking){
+             candidate[i] = isFractional ||
+                (!fractionalLinkingVar && fabs(upper[i] - lower[i]) > etol_);
+          }
+          break;
+        case MibSBranchingStrategyLower:
+          // Fractional lower-level variables first
+          candidate[i] = isFractional &&
+             (varType_[i] == MibSVarLower || !fractionalLowerVar);
+          break;
+        default:
+          candidate[i] = isFractional;
+          break;
+       }
+       if (candidate[i]){
+          numCands++;
+       }
+    }
+    return numCands;
+}
+
+//#############################################################################
+OsiSolverInterface *
+MibSModel::createFeasCheckSolver()
+{
+    std::string feasCheckSolver(MibSPar_->entry(MibSParams::feasCheckSolver));
+
+    if (feasCheckSolver == "Cbc"){
+	return new OsiCbcSolverInterface();
+    }else if (feasCheckSolver == "SYMPHONY"){
+#ifdef MIBS_HAS_SYMPHONY
+	return new OsiSymSolverInterface();
+#else
+	throw CoinError("SYMPHONY chosen as solver, but it has not been enabled",
+			"createFeasCheckSolver", "MibSModel");
+#endif
+    }else if (feasCheckSolver == "CPLEX"){
+#ifdef MIBS_HAS_CPLEX
+	return new OsiCpxSolverInterface();
+#else
+	throw CoinError("CPLEX chosen as solver, but it has not been enabled",
+			"createFeasCheckSolver", "MibSModel");
+#endif
+    }
+    throw CoinError("Unknown solver chosen (MibS_feasCheckSolver is " +
+		    feasCheckSolver + "; override createFeasCheckSolver() "
+		    "in a class derived from MibSModel to use another solver)",
+		    "createFeasCheckSolver", "MibSModel");
+}
+
+//#############################################################################
 bool
 MibSModel::checkUpperFeasibility(double * solution)
 {
@@ -5051,6 +5685,21 @@ MibSModel::checkUpperFeasibility(double * solution)
   }
   
   return upperFeasible;
+}
+
+//#############################################################################
+void
+MibSModel::preprocess()
+{
+   BlisModel::preprocess();
+
+   analyzeStructure();
+
+   adjustParameters();
+   
+   if (MibSPar_->entry(MibSParams::printProblemInfo)){
+      printProblemInfo();
+   }
 }
 
 //#############################################################################
@@ -5788,8 +6437,8 @@ MibSModel::setValFuncSlopes()
   assert(posRowCoeffs.size() == posObjCoeffs.size());
   assert(negRowCoeffs.size() == negObjCoeffs.size());
 
-  int posSize(posRowCoeffs.size());
-  int negSize(negRowCoeffs.size());
+  int posSize((int)posRowCoeffs.size());
+  int negSize((int)negRowCoeffs.size());
   double tmpRatio(0.0);
 
   for(i = 0; i < posSize; i++){
@@ -6056,15 +6705,13 @@ MibSModel::decodeMibS(AlpsEncoded &encoded)
 AlpsEncoded* 
 MibSModel::encode() const 
 { 
-    AlpsReturnStatus status = AlpsReturnStatusOk;
-
     // NOTE: "AlpsKnowledgeTypeModel" is the type name.
     AlpsEncoded* encoded = new AlpsEncoded(AlpsKnowledgeTypeModel);
 
-    status = encodeAlps(encoded);
-    status = encodeBcps(encoded);
-    status = encodeBlis(encoded);
-    status = encodeMibS(encoded);
+    encodeAlps(encoded);
+    encodeBcps(encoded);
+    encodeBlis(encoded);
+    encodeMibS(encoded);
 
     return encoded;
 }
@@ -6074,321 +6721,171 @@ MibSModel::encode() const
 void
 MibSModel::decodeToSelf(AlpsEncoded& encoded) 
 {
-    AlpsReturnStatus status = AlpsReturnStatusOk;
-
-    status = decodeAlps(encoded);
-    status = decodeBcps(encoded);
-    status = decodeBlis(encoded);
-    status = decodeMibS(encoded);
+    decodeAlps(encoded);
+    decodeBcps(encoded);
+    decodeBlis(encoded);
+    decodeMibS(encoded);
 }
 
 //#############################################################################
 void
-MibSModel::setRequiredFixedList(const CoinPackedMatrix *newMatrix)
+MibSModel::setVarTypes()
 {
-    //saharSto: we should change the structure of fixedInd
     std::string stochasticityType(MibSPar_->entry
 				  (MibSParams::stochasticityType));
 
     int uCols(upperDim_);
+    int lCols(lowerDim_);
     int lRows(lowerRowNum_);
-    int * upperColInd = getUpperColInd();
-    int * lowerRowInd = getLowerRowInd();
+    int * uColIndices = getUpperColInd();
+    int * lColIndices = getLowerColInd();
+    int * lRowIndices = getLowerRowInd();
 
-    const double * matElements = newMatrix->getElements();
-    const int * matIndices = newMatrix->getIndices();
-    const int * matStarts = newMatrix->getVectorStarts();
+    const int * matIndices = colMatrix_->getIndices();
+    const int * matStarts = colMatrix_->getVectorStarts();
 
-    int index1, rowIndex, posRow, start, end, begPos, endPos;
-    int i, j;
-    int num(0);
+    int rowIndex, posRow, start, end, begPos, endPos;
+    int i, j, index;
 
-    if(!fixedInd_){
-	fixedInd_ = new int[numVars_]();
+    if(!varType_){
+	varType_ = new int[numVars_]();
     }
 
     if(stochasticityType == "deterministic"){
-	for(i = 0; i < numVars_; i++){
-	    fixedInd_[i] = 0;
-	    if(binarySearch(0, uCols - 1, i, upperColInd) >= 0){
-		start = matStarts[i];
-	        end = start + newMatrix->getVectorSize(i);
-		for(j = start; j < end; j++){
-		    rowIndex = matIndices[j];
-		    posRow = binarySearch(0, lRows - 1, rowIndex, lowerRowInd);
-		    if(posRow >= 0){
-			fixedInd_[i] = 1;
-		        sizeFixedInd_ ++;
-		        break;
-		    }
-		}
-	    }
-	}
+       for(i = 0; i < uCols; i++){
+          index = uColIndices[i];
+          varType_[index] = MibSVarUpper;
+          start = matStarts[index];
+          end = start + colMatrix_->getVectorSize(index);
+          for(j = start; j < end; j++){
+             rowIndex = matIndices[j];
+             posRow = binarySearch(0, lRows - 1, rowIndex, lRowIndices);
+             if(posRow >= 0){
+                varType_[index] = MibSVarLinking;
+                sizeLinkVars_ ++;
+                break;
+             }
+          }
+       }
+       
+       for(i = 0; i < lCols; i++){
+          index = lColIndices[i];
+          varType_[index] = MibSVarLower;
+       }
     }
     else{
-	begPos = lowerRowInd[0];
-	endPos = begPos + lRows - 1;
-	for(i = 0; i < numVars_; i++){
-	    fixedInd_[i] = 0;
-	    if(i < uCols){
-		start = matStarts[i];
-		end = start + newMatrix->getVectorSize(i);
-		for(j = start; j < end; j++){
-		    rowIndex = matIndices[j];
-		    if((begPos <= rowIndex) && (rowIndex <= endPos)){
-			fixedInd_[i] = 1;
-			sizeFixedInd_ ++;
-			break;
-		    }
-		}
-	    }
-	}
+       //In the deterministic equivalent of a stochastic problem, the
+       //upper-level variables come first, followed by the lower-level
+       //variables of each scenario, and the lower-level rows of all
+       //scenarios are contiguous (lowerRowInd_ only stores those of the
+       //first scenario).
+       begPos = lRowIndices[0];
+       endPos = begPos + lRows - 1;
+       for(i = 0; i < numVars_; i++){
+          if(i < uCols){
+             varType_[i] = MibSVarUpper;
+             start = matStarts[i];
+             end = start + colMatrix_->getVectorSize(i);
+             for(j = start; j < end; j++){
+                rowIndex = matIndices[j];
+                if((begPos <= rowIndex) && (rowIndex <= endPos)){
+                   varType_[i] = MibSVarLinking;
+                   sizeLinkVars_ ++;
+                   break;
+                }
+             }
+          }
+          else{
+             varType_[i] = MibSVarLower;
+          }
+       }
     }
-
 }
 
 //#############################################################################
-void                                                                                                                                                       
-MibSModel::instanceStructure(const CoinPackedMatrix *newMatrix,
-                             const double* rowLB, const double* rowUB,
-                             const char *rowSense)
+void                                                   
+MibSModel::analyzeStructure()
 {
-
-   bool printProblemInfo(MibSPar_->entry(MibSParams::printProblemInfo));
-    
    std::string stochasticityType(MibSPar_->entry
-				(MibSParams::stochasticityType));
-
-   int paramValue(0);
-
-   //set the default value of time limit if it is not set by user
-   //Alps sets the default value of this parameter to a very large value
-   //but it is very large and creats memory issues for setting the time limit
-   //when an extra mip should be solved. So, we set it to a smaller large value.
-   if (AlpsPar()->entry(AlpsParams::timeLimit) > 1.0e200){
-       AlpsPar()->setEntry(AlpsParams::timeLimit, 1.0e200);
-   }
-
-   if(stochasticityType == "stochasticWithoutSAA"){
-       BlisPar()->setEntry(BlisParams::heurStrategy, 0);
-
-       //Param: "MibS_usePreprocessor"
-       paramValue = MibSPar_->entry(MibSParams::usePreprocessor);
-
-       if (paramValue == PARAM_NOTSET){
-	   MibSPar()->setEntry(MibSParams::usePreprocessor, PARAM_OFF);
-       }else if (paramValue == PARAM_ON){
-	   std::cout << "The preprocessor is not currently functional.";
-	   std::cout << std::endl;
-	   MibSPar()->setEntry(MibSParams::usePreprocessor, PARAM_OFF);
-       }
-
-       //Param: MibS heuristics
-       if((MibSPar_->entry(MibSParams::useLowerObjHeuristic) == PARAM_ON) ||
-	  (MibSPar_->entry(MibSParams::useObjCutHeuristic) == PARAM_ON)||
-	  (MibSPar_->entry(MibSParams::useWSHeuristic) == PARAM_ON)||
-	  (MibSPar_->entry(MibSParams::useGreedyHeuristic) == PARAM_ON)){
-	   std::cout << "The heuristics are  not currently functional.";
-	   std::cout << std::endl;
-       }
-       MibSPar()->setEntry(MibSParams::useLowerObjHeuristic, PARAM_OFF);
-       MibSPar()->setEntry(MibSParams::useObjCutHeuristic, PARAM_OFF);
-       MibSPar()->setEntry(MibSParams::useWSHeuristic, PARAM_OFF);
-       MibSPar()->setEntry(MibSParams::useGreedyHeuristic, PARAM_OFF);
-
-
-       if((MibSPar_->entry(MibSParams::useBoundCut) == true) ||
-	  (MibSPar_->entry(MibSParams::useBendersCut) == PARAM_ON) ||
-	  (MibSPar_->entry(MibSParams::useNoGoodCut) == PARAM_ON) ||
-	  (MibSPar_->entry(MibSParams::useGeneralNoGoodCut) == PARAM_ON) ||
-	  (MibSPar_->entry(MibSParams::useTypeIC) == PARAM_ON) ||
-	  (MibSPar_->entry(MibSParams::useTypeWatermelon) == PARAM_ON) ||
-	  (MibSPar_->entry(MibSParams::useTypeTenderIC) == PARAM_ON) ||
-	  (MibSPar_->entry(MibSParams::useTypeHybridIC) == PARAM_ON) ||
-	  (MibSPar_->entry(MibSParams::useIncObjCut) == PARAM_ON) ||
-	  (MibSPar_->entry(MibSParams::usePureIntegerCut) == PARAM_ON)){
-	   throw CoinError("Only hypercube intersection cut is currently functional for the stochastic problems",
-			   "instanceStructure", "MibSModel");
-       }
-
-       if((MibSPar_->entry(MibSParams::useBendersCut) == PARAM_NOTSET) &&
-	  (MibSPar_->entry(MibSParams::useNoGoodCut) == PARAM_NOTSET) &&
-	  (MibSPar_->entry(MibSParams::useGeneralNoGoodCut) == PARAM_NOTSET) &&
-	  (MibSPar_->entry(MibSParams::useTypeIC) == PARAM_NOTSET) &&
-	  (MibSPar_->entry(MibSParams::useTypeWatermelon) == PARAM_NOTSET) &&
-	  (MibSPar_->entry(MibSParams::useTypeTenderIC) == PARAM_NOTSET) &&
-	  (MibSPar_->entry(MibSParams::useTypeHybridIC) == PARAM_NOTSET) &&
-	  (MibSPar_->entry(MibSParams::useIncObjCut) == PARAM_NOTSET) &&
-	  (MibSPar_->entry(MibSParams::usePureIntegerCut) == PARAM_NOTSET)){
-	   MibSPar()->setEntry(MibSParams::useTypeHypercubeIC, PARAM_ON);
-	   if (printProblemInfo == true){
-	       std::cout <<
-		   "Default cut is hypercube intersection cut.";
-	       std::cout << std::endl;
-	   }
-       }
-       else if(MibSPar_->entry(MibSParams::useTypeHypercubeIC) == PARAM_ON){
-	   std::cout << "Hypercub intersection cut generator is on." << std::endl;
-       }
+				 (MibSParams::stochasticityType));
+   bool isStochastic(stochasticityType != "deterministic");
    
-       //Param: "MibS_branchProcedure"
-       MibSBranchingStrategy branchParSto = static_cast<MibSBranchingStrategy>
-	   (MibSPar_->entry(MibSParams::branchStrategy));
-
-       if (branchParSto == MibSBranchingStrategyNotSet){
-	   MibSPar()->setEntry(MibSParams::branchStrategy,
-			       MibSBranchingStrategyLinking);
-	   if (printProblemInfo == true){
-	       std::cout <<
-		   "Default branching strategy is MibSBranchingStrategyLinking.";
-	       std::cout << std::endl;
-	   }
-       }else if (branchParSto == MibSBranchingStrategyLinking){
-	   std::cout << "Branching strategy is MibSBranchingStrategyLinking.";
-	   std::cout << std::endl;
-       }else{
-	   std::cout << "Branching procedure is MibSBranchingStrategyFractional.";
-           std::cout << std::endl;
-       }
-
-       //Setting parameters of solving (VF) and (UB)
-       int solveSecondLevelWhenXYVarsIntSto(MibSPar_->entry(MibSParams::solveSecondLevelWhenXYVarsInt));
-       int solveSecondLevelWhenXVarsIntSto(MibSPar_->entry(MibSParams::solveSecondLevelWhenXVarsInt));
-       int solveSecondLevelWhenLVarsIntSto(MibSPar_->entry(MibSParams::solveSecondLevelWhenLVarsInt));
-       int solveSecondLevelWhenLVarsFixedSto(MibSPar_->entry(MibSParams::solveSecondLevelWhenLVarsFixed));
-       int computeBestUBWhenXVarsIntSto(MibSPar_->entry(MibSParams::computeBestUBWhenXVarsInt));
-       int computeBestUBWhenLVarsIntSto(MibSPar_->entry(MibSParams::computeBestUBWhenLVarsInt));
-       int computeBestUBWhenLVarsFixedSto(MibSPar_->entry(MibSParams::computeBestUBWhenLVarsFixed));
-   
-
-       if ((solveSecondLevelWhenXYVarsIntSto == PARAM_NOTSET) &&
-	   (solveSecondLevelWhenXVarsIntSto == PARAM_NOTSET) &&
-           (solveSecondLevelWhenLVarsIntSto == PARAM_NOTSET) &&
-           (solveSecondLevelWhenLVarsFixedSto == PARAM_NOTSET) &&
-           (computeBestUBWhenXVarsIntSto == PARAM_NOTSET) &&
-           (computeBestUBWhenLVarsIntSto == PARAM_NOTSET) &&
-           (computeBestUBWhenLVarsFixedSto == PARAM_NOTSET)){
-	   MibSPar()->setEntry(MibSParams::solveSecondLevelWhenXYVarsInt, PARAM_ON);
-           MibSPar()->setEntry(MibSParams::solveSecondLevelWhenLVarsFixed, PARAM_ON);
-           MibSPar()->setEntry(MibSParams::computeBestUBWhenLVarsFixed, PARAM_ON);
-       } 
-
-       if (printProblemInfo == true){
-	   if (MibSPar_->entry(MibSParams::solveSecondLevelWhenXYVarsInt) == PARAM_ON){
-	       std::cout << "solveSecondLevelWhenXYVarsInt is set." << std::endl;
-	   }
-
-           if (MibSPar_->entry(MibSParams::solveSecondLevelWhenXVarsInt) == PARAM_ON){
-	       std::cout << "solveSecondLevelWhenXVarsInt is set." <<std::endl;
-	   }
-
-           if (MibSPar_->entry(MibSParams::solveSecondLevelWhenLVarsInt) == PARAM_ON){
-	       std::cout << "solveSecondLevelWhenLVarsInt is set." <<std::endl;
-	   }
-
-           if (MibSPar_->entry(MibSParams::solveSecondLevelWhenLVarsFixed) == PARAM_ON){
-	       std::cout << "solveSecondLevelWhenLVarsFixed is set." <<std::endl;
-	   }
-
-           if (MibSPar_->entry(MibSParams::computeBestUBWhenXVarsInt) == PARAM_ON){
-	       std::cout << "computeBestUBWhenXVarsInt is set." <<std::endl;
-	   }
-
-           if (MibSPar_->entry(MibSParams::computeBestUBWhenLVarsInt) == PARAM_ON){
-	       std::cout << "computeBestUBWhenLVarsInt is set." <<std::endl;
-	   }
-
-           if (MibSPar_->entry(MibSParams::computeBestUBWhenLVarsFixed) == PARAM_ON){
-	       std::cout << "computeBestUBWhenLVarsFixed is set." <<std::endl;
-	   }
-       }
-
-       //Setting "saveSeenLinkingSols" parameter
-
-       if (MibSPar_->entry(MibSParams::useLinkingSolutionPool) == PARAM_NOTSET){
-	   MibSPar()->setEntry(MibSParams::useLinkingSolutionPool, PARAM_ON);
-       }
-
-       if (printProblemInfo == true){
-	   if(MibSPar_->entry(MibSParams::useLinkingSolutionPool) == PARAM_ON){
-	       std::cout << "Linking solution pool will be used." << std::endl;
-	   }
-           else{
-	       std::cout << "Linking solution pool will not be used." << std::endl;
-	   }
-       }
-       std::cout << std::endl;
-
-       return;
-   }
-
-   
-    
-   /** Determines the properties of instance **/
-   if(printProblemInfo == true){
-      std::cout<<"======================================="<<std::endl;
-      std::cout<<"Analyzing problem structure            "<<std::endl;
-      std::cout<<"======================================="<<std::endl;
-      std::cout << std::endl;
-      std::cout<<"Number of UL Variables: "<<upperDim_<<std::endl;
-      std::cout<<"Number of LL Variables: "<<lowerDim_<<std::endl;
-      std::cout<<"Number of UL Rows: "<<upperRowNum_<<std::endl;
-      std::cout<<"Number of LL Rows: "<<lowerRowNum_<<std::endl;
-   }
-   
-   int i(0),j(0),index(0), mult(0);
+   bool lowerRow;
+   double rhs(0.0);
+   int i(0), j(0), index(0), mult(0);
    int numCols(numVars_);
    int numRows(numCons_);
    int uCols(upperDim_);
    int lCols(lowerDim_);
    int uRows(upperRowNum_);
    int lRows(lowerRowNum_);
-   int numUpperInt(0);
-   int numLowerInt(0);
+   int counterStart, counterEnd, rowIndex;
+   double * lObjCoeffs  = getLowerObjCoeffs();
    int * uColIndices = getUpperColInd();         
    int * lColIndices = getLowerColInd();
+   int * uRowIndices = getUpperRowInd();
    int * lRowIndices = getLowerRowInd();
-   char * newRowSense = new char[numRows];
-   
-   if (isInterdict_ == false){
-      for(i = 0; i < uCols; i++){
-         index = uColIndices[i];
-         if (colType_[index] != 'C'){
-            numUpperInt ++;
-         }
-      }
-      if (printProblemInfo == true){
-         std::cout <<"Number of integer UL Variables: ";
-         std::cout << numUpperInt << std::endl;
-      }
+   const double * matElements = colMatrix_->getElements();
+   const int * matIndices = colMatrix_->getIndices();           
+   const int * matStarts = colMatrix_->getVectorStarts();
+   const char * rowSense = origRowSense_;
+
+   //In the deterministic equivalent of a stochastic problem, lowerColInd_,
+   //lowerRowInd_, lowerObjCoeffs_ and origRowSense_ only store the data
+   //of the first scenario, while lowerDim_ and lowerRowNum_ count all
+   //scenarios. The lower-level columns and rows of the scenarios are
+   //contiguous and every scenario has the same lower-level objective, so
+   //we expand these arrays here.
+   std::vector<int> stocLColInd, stocLRowInd;
+   std::vector<double> stocLObjCoeffs;
+   std::vector<char> stocRowSense;
+   if (isStochastic){
+      int truncLCols(getTruncLowerDim());
+      int truncLRows(getTruncLowerRowNum());
+      int begLRow(lRowIndices[0]);
+      stocLColInd.resize(lCols);
+      stocLObjCoeffs.resize(lCols);
       for (i = 0; i < lCols; i++){
-         index = lColIndices[i];
-         if (colType_[index] != 'C'){
-            numLowerInt++;
+         stocLColInd[i] = lColIndices[0] + i;
+         stocLObjCoeffs[i] = lObjCoeffs[i % truncLCols];
+      }
+      stocLRowInd.resize(lRows);
+      CoinIotaN(stocLRowInd.data(), lRows, begLRow);
+      stocRowSense.resize(numRows);
+      for (i = 0; i < numRows; i++){
+         if (i < begLRow){
+            stocRowSense[i] = origRowSense_[i];
+         }else if (i < begLRow + lRows){
+            stocRowSense[i] = origRowSense_[begLRow + (i - begLRow) % truncLRows];
+         }else{
+            stocRowSense[i] = origRowSense_[i - lRows + truncLRows];
          }
       }
-      if (printProblemInfo == true){
-         std::cout <<"Number of integer LL Variables: ";
-         std::cout << numLowerInt << std::endl;
+      lColIndices = stocLColInd.data();
+      lRowIndices = stocLRowInd.data();
+      lObjCoeffs = stocLObjCoeffs.data();
+      rowSense = stocRowSense.data();
+   }
+
+   colSignsG2_ = new int[numCols];
+   colSignsA2_ = new int[numCols];
+   rowSigns_ = new int[numRows];
+   
+   for(i = 0; i < uCols; i++){
+      index = uColIndices[i];
+      if(colType_[index] != 'C'){
+         numUpperInt_ ++;
+      }else if(varType_[index] == MibSVarLinking){
+         throw CoinError("All linking variables should be integer",
+                  "analyzeStructure",
+                  "MibSModel");
       }
    }
-   
-   
-   if (isInterdict_ == false){
-      CoinDisjointCopyN(rowSense, numRows, newRowSense);
-   }else{
-      for (i = 0; i < numRows; i++){
-         newRowSense[i] = 'L';
-      }
-      for (i = 0; i < lRows-lCols; i++){
-         newRowSense[i+uRows] = rowSense[i];
-      }
-   }
-   
-   //Checks general or interdiction 
-   if (isInterdict_ == true){
-      if (printProblemInfo == true){
-         std::cout << "This instance is an interdiction problem." << std::endl;
+
+   for (i = 0; i < lCols; i++){
+      index = lColIndices[i];
+      if (colType_[index] != 'C'){
+         numLowerInt_++;
       }
    }
    
@@ -6401,173 +6898,316 @@ MibSModel::instanceStructure(const CoinPackedMatrix *newMatrix,
          }
       }
       
-      for (i = 0; i < numCols; i++){
-         if (colType_[i] != 'B'){
-            if (binarySearch(0, lCols - 1, i, lColIndices) < 0){
-               if(fixedInd_[i] == 1){
-                  allLinkingBin_ = false;
-               }
-               allUpperBin_ = false;
+      for(i = 0; i < uCols; i++){
+         index = uColIndices[i];
+         if(colType_[index] != 'B'){
+            if(varType_[index] == MibSVarLinking){
+               allLinkingBin_ = false;
             }
-            else{
-               allLowerBin_ = false;
-            }
-            if ((!allUpperBin_) && (!allLowerBin_) && (!allLinkingBin_)){
-               break;
-            }
+            allUpperBin_ = false;
+         }
+         if((!allUpperBin_) && (!allLinkingBin_)){
+            break;
+         }
+      }
+
+      for (i = 0; i < lCols; i++){
+         index = lColIndices[i];
+         if(colType_[index] != 'B'){
+            allLowerBin_ = false;
+            break;
          }
       }
    }
-   
-   if (printProblemInfo == true){
-      if (isPureInteger_ == true){
-         std::cout << "This instance is a pure integer problem." << std::endl;
-      }
-      else{
-         std::cout << "This instance is a mixed integer problem." << std::endl;
-      }
-      
-      if (allUpperBin_ == true){
-         std::cout << "All upper level variables are binary." << std::endl;
-      }
-      
-      if (allLowerBin_ == true){
-         std::cout << "All lower level variables are binary." << std::endl; 
+
+   for (i = 0; i < lCols; i++){
+      if ((fabs(lObjCoeffs[i] - floor(lObjCoeffs[i])) > etol_) &&
+          (fabs(lObjCoeffs[i] - ceil(lObjCoeffs[i])) > etol_)){
+         isLowerObjInt_ = false;
+         break;
       }
    }
    
-   int nonZero (newMatrix->getNumElements());
-   int counterStart, counterEnd;
-   int rowIndex, posRow, posCol;
-   double rhs(0.0);
-   
-   const double * matElements = newMatrix->getElements();
-   const int * matIndices = newMatrix->getIndices();           
-   const int * matStarts = newMatrix->getVectorStarts();
+   for(i = 0; i < numRows; i++){
+      index = (i >= lRows)? uRowIndices[i-lRows]:lRowIndices[i];
+      bool rhsInt(true);
+      switch(rowSense[index]){
+         case 'L':
+            rhs = conUB_[index];
+            break;
+         case 'G':
+            rhs = conLB_[index];
+            break;
+         case 'E':
+         case 'R':
+            //Equality and range constraints are split in loadProblemData()
+            //for deterministic problems, but not for stochastic ones.
+            if (!isStochastic){
+               std::cout << "Something went wrong in equality/range constraints conversion.";
+               std::cout << std::endl; 
+               abort(); // YX: handled in loadProblemData()
+            }
+            rhs = conUB_[index];
+            if ((fabs(conLB_[index] - floor(conLB_[index])) > etol_) &&
+                (fabs(conLB_[index] - ceil(conLB_[index])) > etol_)){
+               rhsInt = false;
+            }
+            break;
+      }
+
+      if((fabs(rhs - floor(rhs)) > etol_) && (fabs(rhs - ceil(rhs)) > etol_)){
+         rhsInt = false;
+      }
+
+      if((isUpperCoeffInt_ || isLowerCoeffInt_) && !rhsInt){ 
+         if(i >= lRows){   
+            isUpperCoeffInt_ = false;
+         }else{
+            isLowerCoeffInt_ = false;
+         }
+      }
+   }
+
    //Signs of matrices A1, A2, G1 and G2 are determined
-   //based on converting the row senses to 'L'.  
-   for (i = 0; i < numCols; i++){
-      counterStart = matStarts[i];
-      counterEnd = matStarts[i+1];
+   //based on converting the row senses to 'G' in order to match the
+   //MibS cuts paper.
+   for (i = 0; i < uRows + lRows; i++){
+      rowSigns_[i] = MibSModel::rowSignUnknown;
+   }
+
+   for (i = 0; i< uCols + lCols; i++){
+      index = (i >= lCols)? uColIndices[i-lCols]:lColIndices[i];
+      counterStart = matStarts[index];
+      counterEnd = matStarts[index + 1];
+      colSignsG2_[index] = MibSModel::colSignUnknown;
+      colSignsA2_[index] = MibSModel::colSignUnknown;
       for (j = counterStart; j < counterEnd; j++){                          
          rowIndex = matIndices[j];
-         if(newRowSense[rowIndex] == 'L'){
+         if (binarySearch(0, structRowNum_-1, rowIndex, structRowInd_) < 0){
+            continue;
+         }
+         if(rowSense[rowIndex] == 'L'){
+            mult = -1;
+         }else{
             mult = 1;
          }
-         else{
-            mult = -1;
-         }
-         posRow = binarySearch(0, lRows - 1, rowIndex, lRowIndices);       
-         posCol = binarySearch(0, lCols - 1, i, lColIndices);
-         if ((fabs(matElements[j] - floor(matElements[j])) > etol_) &&
+         //Equality and range rows (stochastic problems only) count as both
+         //'L' and 'G' rows, so the entry is both positive and negative
+         bool twoSidedRow((rowSense[rowIndex] == 'E') ||
+                          (rowSense[rowIndex] == 'R'));
+         bool negEntry((mult * matElements[j] < -etol_) || twoSidedRow);
+         bool posEntry((mult * matElements[j] >= -etol_) || twoSidedRow);
+         lowerRow = binarySearch(0, lRows - 1,
+                                 rowIndex, lRowIndices) < 0 ? false:true;
+         if ((isLowerCoeffInt_ || isUpperCoeffInt_) &&
+            (fabs(matElements[j] - floor(matElements[j])) > etol_) &&
             (fabs(matElements[j] - ceil(matElements[j])) > etol_)){
-            if (posRow < 0){
-               isUpperCoeffInt_ = false;
-            }else{
+            if (lowerRow){
                isLowerCoeffInt_ = false;
+            } else {
+               isUpperCoeffInt_ = false;
             }
          }
-         if (mult * matElements[j] < -etol_){
-            if (posRow < 0){
-               if (posCol < 0){
-                  positiveA1_ = false;
-               }  
-               else{
-                  positiveG1_ = false;
-               }  
-            }else{  
-               if (posCol < 0){
-                  positiveA2_ = false;
-               }else{
+         if (negEntry){
+            if (rowSigns_[rowIndex] == MibSModel::rowSignUnknown){
+               rowSigns_[rowIndex] = MibSModel::rowSignNegative;
+            }else if (rowSigns_[rowIndex] == MibSModel::rowSignPositive){
+               rowSigns_[rowIndex] = MibSModel::rowSignInconsistent;
+            }
+            if (lowerRow){ 
+               if (i < lCols){
                   positiveG2_ = false;
+                  if (colSignsG2_[index] == MibSModel::colSignUnknown){
+                     colSignsG2_[index] = MibSModel::colSignNegative;
+                  }else if (colSignsG2_[index] == MibSModel::colSignPositive){
+                     colSignsG2_[index] = MibSModel::colSignInconsistent;
+                  }
+               }else{
+                  positiveA2_ = false;
+                  if (colSignsA2_[index] == MibSModel::colSignUnknown){
+                     colSignsA2_[index] = MibSModel::colSignNegative;
+                  }else if (colSignsA2_[index] == MibSModel::colSignPositive){
+                     colSignsA2_[index] = MibSModel::colSignInconsistent;
+                  }
+               }
+            }else if(!lowerRow){
+               if (i < lCols){
+                  positiveG1_ = false;
+               }else{
+                  positiveA1_ = false;
+               }
+            }
+         }
+         if (posEntry){
+            if (rowSigns_[rowIndex] == MibSModel::rowSignUnknown){
+               rowSigns_[rowIndex] = MibSModel::rowSignPositive;
+            }else if (rowSigns_[rowIndex] == MibSModel::rowSignNegative){
+               rowSigns_[rowIndex] = MibSModel::rowSignInconsistent;
+            }
+            if (lowerRow) {
+               if (i < lCols) {
+                  negativeG2_ = false;
+                  if (colSignsG2_[index] == MibSModel::colSignUnknown){
+                     colSignsG2_[index] = MibSModel::colSignPositive;
+                  }else if (colSignsG2_[index] == MibSModel::colSignNegative){
+                     colSignsG2_[index] = MibSModel::colSignInconsistent;
+                  }
+               }else{
+                  negativeA2_ = false;
+                  if (colSignsA2_[index] == MibSModel::colSignUnknown){
+                     colSignsA2_[index] = MibSModel::colSignPositive;
+                  }else if (colSignsA2_[index] == MibSModel::colSignNegative){
+                     colSignsA2_[index] = MibSModel::colSignInconsistent;
+                  }
+               }
+            }else if(!lowerRow){
+               if (i < lCols){
+                  negativeG1_ = false;
+               }else{
+                  negativeA1_ = false;
                }
             }
          }
       }
-    }
+   }
+   for (int i = 0; i < upperRowNum_ + lowerRowNum_; i++){
+      lowerRow = binarySearch(0, lowerRowNum_ - 1,
+                              i, lRowIndices) < 0 ? false:true;
+      switch (rowSigns_[i]){
+       case MibSModel::rowSignPositive:
+         if (lowerRow){
+            allLowerRowsNegative_ = false;
+         }else{
+            allUpperRowsNegative_ = false;
+         }
+         break;
+       case MibSModel::rowSignNegative:
+         if (lowerRow){
+            allLowerRowsPositive_ = false;
+         }else{
+            allUpperRowsPositive_ = false;
+         }
+         break;
+       case MibSModel::rowSignInconsistent:
+         if (lowerRow){
+            allLowerRowsNegative_ = false;
+            allLowerRowsPositive_ = false;
+            lowerRowSignsConsistent_ = false;
+         }else{
+            allUpperRowsNegative_ = false;
+            allUpperRowsPositive_ = false;
+            upperRowSignsConsistent_ = false;
+         }
+         break;
+      }
+   }
+}
 
-    if ((isUpperCoeffInt_ == true) || (isLowerCoeffInt_ == true)){
-       for (i = 0; i < numRows; i++){
-          switch(newRowSense[i]){
-           case 'L':
-             rhs = rowUB[i];
-             break;
-           case 'G':
-             rhs = rowLB[i];
-             break;
-           case 'E':
-             std::cout << "MibS cannot currently handle equality constraints.";
-             std::cout << std::endl; 
-             abort();
-             break;
-           case 'R':
-             std::cout << "MibS cannot currently handle range constraints.";
-             std::cout << std::endl;
-             abort();
-             break;
-          }
-          if ((fabs(rhs - floor(rhs)) > etol_) &&
-              (fabs(rhs - ceil(rhs)) > etol_)){
-             posRow = binarySearch(0, lRows - 1, rowIndex, lRowIndices);
-             if (posRow < 0){
-                isUpperCoeffInt_ = false;
-             }else{
-                isLowerCoeffInt_ = false;
-             }
-          }
-       }
+//#############################################################################
+void
+MibSModel::adjustParameters()
+{
+
+    //set the default value of time limit if it is not set by user
+    //Alps sets the default value of this parameter to a very large value
+    //but it is very large and creats memory issues for setting the time limit
+    //when an extra mip should be solved. So, we set it to a smaller large value.
+    if (AlpsPar()->entry(AlpsParams::timeLimit) > 1.0e200){
+       AlpsPar()->setEntry(AlpsParams::timeLimit, 1.0e200);
     }
     
-    for (i = 0; i < numCols; i++){
-       if (fixedInd_[i] == 1){
-          if (colType_[i] == 'C'){
-             std::cout << "All linking variables should be discrete";
-             std::cout << std::endl;
-             i = -1;
-             assert(i > 0);
-          }
-       }
-    }
-
-    if (printProblemInfo == true){
-       if (positiveA1_ == true){
-          std::cout << "Coefficient matrix of upper level variables in upper level problem is non-negative." << std::endl;
-       }
-       
-       if (positiveG1_ == true){
-          std::cout << "Coefficient matrix of lower level variables in upper level problem is non-negative." << std::endl;
-       }
-       
-       if (positiveA2_ == true){
-          std::cout << "Coefficient matrix of upper level variables in lower level problem is non-negative." << std::endl;
-       }
-       
-       if (positiveG2_ == true){
-          std::cout << "Coefficient matrix of lower level variables in upper level problem is non-negative." << std::endl;
-       }
-    }
-
-    std::cout << std::endl;
-    std::cout << "=======================================" <<std::endl;
-    std::cout << "Setting parameters                     " <<std::endl;
-    std::cout << "=======================================" <<std::endl;
-    std::cout << std::endl;
-   
-   
-    //MibSIntersectionCutType cutType(MibSIntersectionCutTypeNotSet);
-    //bool isHypercubeOn(false);
+    int paramValue(0);
     
-    bool turnOffOtherCuts(MibSPar_->entry(MibSParams::turnOffOtherCuts));
+    bool turnOffDefaultCuts(MibSPar_->entry(MibSParams::turnOffDefaultCuts));
     bool defaultCutIsOn(false);
-    
-    /*//Check if hypercube IC is on or off
-      paramValue = MibSPar_->entry(MibSParams::useIntersectionCut);
-      cutType =  MibSPar_->entry(MibSParams::intersectionCutType);
-      
-      if((paramValue == PARAM_ON) && (cutType == 2)){
-      isHypercubeOn = true;
-      }*/
-   
+
+    std::string stochasticityType(MibSPar_->entry
+				  (MibSParams::stochasticityType));
+
+    if (stochasticityType != "deterministic"){
+       //Only a subset of the features of MibS is currently functional for
+       //stochastic problems: the hypercube intersection cut, branching
+       //(linking variables by default) and the linking solution pool.
+       //Sub-problems created by SAA set their parameters explicitly.
+       BlisPar()->setEntry(BlisParams::heurStrategy, 0);
+
+       //Param: "MibS_usePreprocessor" 
+       if (MibSPar_->entry(MibSParams::usePreprocessor) == PARAM_ON){
+          std::cout << "The preprocessor is not currently functional.";
+          std::cout << std::endl;
+       }
+       MibSPar()->setEntry(MibSParams::usePreprocessor, PARAM_OFF);
+
+       //Param: MibS heuristics
+       if ((MibSPar_->entry(MibSParams::useLowerObjHeuristic) == PARAM_ON) ||
+           (MibSPar_->entry(MibSParams::useObjCutHeuristic) == PARAM_ON) ||
+           (MibSPar_->entry(MibSParams::useWSHeuristic) == PARAM_ON) ||
+           (MibSPar_->entry(MibSParams::useGreedyHeuristic) == PARAM_ON)){
+          std::cout << "The heuristics are not currently functional for "
+                    << "stochastic problems." << std::endl;
+       }
+       MibSPar()->setEntry(MibSParams::useLowerObjHeuristic, PARAM_OFF);
+       MibSPar()->setEntry(MibSParams::useObjCutHeuristic, PARAM_OFF);
+       MibSPar()->setEntry(MibSParams::useWSHeuristic, PARAM_OFF);
+       MibSPar()->setEntry(MibSParams::useGreedyHeuristic, PARAM_OFF);
+
+       //Param: "MibS_milpCutStrategy"
+       //Generic MILP cuts were never used with the stochastic code (it was
+       //developed with Blis cuts turned off) and they slow it down
+       //considerably, e.g., on the SSLP instances, so they are off by default.
+       if (MibSPar()->entry(MibSParams::milpCutStrategy) ==
+           MibSMILPCutStrategyNotSet){
+          MibSPar()->setEntry(MibSParams::milpCutStrategy,
+                              MibSMILPCutStrategyNone);
+          BlisPar()->setEntry(BlisParams::cutStrategy, BlisCutStrategyNone);
+       }else{
+          BlisPar()->setEntry(BlisParams::cutStrategy,
+                              MibSPar_->entry(MibSParams::milpCutStrategy));
+       }
+
+       //Bilevel cuts
+       if ((MibSPar_->entry(MibSParams::useBoundCut) == true) ||
+           (MibSPar_->entry(MibSParams::useBendersBinaryCut) == PARAM_ON) ||
+           (MibSPar_->entry(MibSParams::useBendersInterdictionCut) == PARAM_ON) ||
+           (MibSPar_->entry(MibSParams::useNoGoodCut) == PARAM_ON) ||
+           (MibSPar_->entry(MibSParams::useGeneralizedNoGoodCut) == PARAM_ON) ||
+           (MibSPar_->entry(MibSParams::useImprovingSolutionIC) == PARAM_ON) ||
+           (MibSPar_->entry(MibSParams::useImprovingDirectionIC) == PARAM_ON) ||
+           (MibSPar_->entry(MibSParams::useTenderIC) == PARAM_ON) ||
+           (MibSPar_->entry(MibSParams::useHybridIC) == PARAM_ON) ||
+           (MibSPar_->entry(MibSParams::useIntegerNoGoodCut) == PARAM_ON)){
+          throw CoinError("Only hypercube intersection cut is currently functional for the stochastic problems",
+                          "adjustParameters", "MibSModel");
+       }
+       MibSPar()->setEntry(MibSParams::useBendersBinaryCut, PARAM_OFF);
+       MibSPar()->setEntry(MibSParams::useBendersInterdictionCut, PARAM_OFF);
+       MibSPar()->setEntry(MibSParams::useNoGoodCut, PARAM_OFF);
+       MibSPar()->setEntry(MibSParams::useGeneralizedNoGoodCut, PARAM_OFF);
+       MibSPar()->setEntry(MibSParams::useImprovingSolutionIC, PARAM_OFF);
+       MibSPar()->setEntry(MibSParams::useImprovingDirectionIC, PARAM_OFF);
+       MibSPar()->setEntry(MibSParams::useTenderIC, PARAM_OFF);
+       MibSPar()->setEntry(MibSParams::useHybridIC, PARAM_OFF);
+       MibSPar()->setEntry(MibSParams::useIntegerNoGoodCut, PARAM_OFF);
+
+       if (MibSPar_->entry(MibSParams::miblpCutStrategy) == BRANCHONLY){
+          turnOffDefaultCuts = true;
+       }
+
+       //Param: "MibS_useHypercubeIC"
+       if (MibSPar_->entry(MibSParams::useHypercubeIC) == PARAM_NOTSET){
+          MibSPar()->setEntry(MibSParams::useHypercubeIC,
+                              turnOffDefaultCuts ? PARAM_OFF : PARAM_ON);
+       }
+
+       //Param: "MibS_branchStrategy"
+       if (MibSPar_->entry(MibSParams::branchStrategy) ==
+           MibSBranchingStrategyNotSet){
+          MibSPar()->setEntry(MibSParams::branchStrategy,
+                              MibSBranchingStrategyLinking);
+       }
+
+       return;
+    }
     
     //Param: "MibS_usePreprocessor" 
     paramValue = MibSPar_->entry(MibSParams::usePreprocessor);
@@ -6592,290 +7232,580 @@ MibSModel::instanceStructure(const CoinPackedMatrix *newMatrix,
           std::cout << std::endl; 
        }
     }
-    
-    //Param: "MibS_useIncObjCut"
-    if ((turnOffOtherCuts == true) &&
-        (MibSPar_->entry(MibSParams::useIncObjCut) == PARAM_NOTSET)){
-       MibSPar()->setEntry(MibSParams::useIncObjCut, PARAM_OFF);
-    }
-    
-    paramValue = MibSPar_->entry(MibSParams::useIncObjCut);
-    
-    if (paramValue == PARAM_NOTSET){
-	MibSPar()->setEntry(MibSParams::useIncObjCut, PARAM_OFF);
-    }else if (paramValue == PARAM_ON){
-       if ((allLinkingBin_ == false) || (positiveA2_ == false)){
-          std::cout << "The increasing objective cut is not valid for this problem.";
-          std::cout << std::endl;
-          MibSPar()->setEntry(MibSParams::useIncObjCut, PARAM_OFF);
-       }
-    }
-    
-    //Param: "MibS_useInterSectionCut" (MibSIntersectionCutTypeIC)
-    paramValue = MibSPar_->entry(MibSParams::useTypeIC);
-    //cutType = static_cast<MibSIntersectionCutType>
-    //	(MibSPar_->entry(MibSParams::intersectionCutType));
-    
-    if (paramValue == PARAM_NOTSET){
-       MibSPar()->setEntry(MibSParams::useTypeIC, PARAM_OFF);
-    }else if (paramValue == PARAM_ON){
-       if ((isPureInteger_ == false) || (isLowerCoeffInt_ == false)){
-          std::cout << "The intersection cut IC is not valid for this problem.";
-          std::cout << std::endl;
-          MibSPar()->setEntry(MibSParams::useTypeIC, PARAM_OFF);
-       }
-    }
-    /*if((paramValue == PARAM_ON) && (cutType == MibSIntersectionCutTypeIC)){
-      if((isPureInteger_ == false) || (isLowerCoeffInt_ == false)){
-	    std::cout << "The intersection cut IC is not valid problem.";
-	    std::cout << std::endl;
-	    MibSPar()->setEntry(MibSParams::useIntersectionCut, PARAM_NOTSET);
-	}
-    }*/    
 
+    if (MibSPar()->entry(MibSParams::milpCutStrategy) == MibSMILPCutStrategyNotSet){
+       if (isInterdict_){
+          MibSPar()->setEntry(MibSParams::milpCutStrategy, MibSMILPCutStrategyNone);
+          BlisPar()->setEntry(BlisParams::cutStrategy, BlisCutStrategyNone);
+       }else{
+          //Also reported by printProblemInfo(); printing it here as well
+          //floods the output of the sub-models solved by SAA and PH.
+          if (MibSPar_->entry(MibSParams::printProblemInfo)){
+             std::cout << "Generic MILP cuts will be generated.";
+             std::cout << std::endl; 
+          }
+          MibSPar()->setEntry(MibSParams::milpCutStrategy, MibSMILPCutStrategyDefault);
+          BlisPar()->setEntry(BlisParams::cutStrategy, BlisCutStrategyNotSet);
+       }
+    }else{
+       BlisPar()->setEntry(BlisParams::cutStrategy,
+                           MibSPar_->entry(MibSParams::milpCutStrategy));
+    }
+
+    if (MibSPar_->entry(MibSParams::miblpCutStrategy) == BRANCHONLY){
+       turnOffDefaultCuts = true;
+    }
+    
+    //Param: "MibS_useBendersBinaryCut"
+    if ((turnOffDefaultCuts == true) &&
+        (MibSPar_->entry(MibSParams::useBendersBinaryCut) == PARAM_NOTSET)){
+       MibSPar()->setEntry(MibSParams::useBendersBinaryCut, PARAM_OFF);
+    }
+    
+    paramValue = MibSPar_->entry(MibSParams::useBendersBinaryCut);
+    
+    if (allLinkingBin_ == true){
+       if (turnOffDefaultCuts == false && paramValue == PARAM_NOTSET){
+          MibSPar()->setEntry(MibSParams::useBendersBinaryCut, PARAM_ON);
+       }
+    }else if (paramValue == PARAM_ON){
+       std::cout << "The Benders' binary cut is only valid when "
+                 << "linking variables are binary.";
+       std::cout << std::endl;
+       MibSPar()->setEntry(MibSParams::useBendersBinaryCut, PARAM_OFF);
+    }else if (paramValue == PARAM_NOTSET){
+       MibSPar()->setEntry(MibSParams::useBendersBinaryCut, PARAM_OFF);
+    }
+    
     //Param: "MibS_useNoGoodCut"
     paramValue = MibSPar_->entry(MibSParams::useNoGoodCut);
 
     if (paramValue == PARAM_NOTSET){
 	MibSPar()->setEntry(MibSParams::useNoGoodCut, PARAM_OFF);
     } else if ((paramValue == PARAM_ON) && (allUpperBin_ == false)){
-       std::cout << "The no-good cut is not valid for this problem.";
+       std::cout << "The no-good cut is only valid when "
+                 << "all upper level variables are binary.";
        std::cout << std::endl;
        MibSPar()->setEntry(MibSParams::useNoGoodCut, PARAM_OFF);
     }
 
-    //Param: "MibS_useBendersCut"
-    if ((turnOffOtherCuts == true) &&
-        (MibSPar_->entry(MibSParams::useBendersCut) == PARAM_NOTSET)){
-       MibSPar()->setEntry(MibSParams::useBendersCut, PARAM_OFF);
+    //Param: "MibS_useBendersInterdictionCut"
+    if ((turnOffDefaultCuts == true) &&
+        (MibSPar_->entry(MibSParams::useBendersInterdictionCut) == PARAM_NOTSET)){
+       MibSPar()->setEntry(MibSParams::useBendersInterdictionCut, PARAM_OFF);
     }
     
-    paramValue = MibSPar_->entry(MibSParams::useBendersCut);
+    paramValue = MibSPar_->entry(MibSParams::useBendersInterdictionCut);
 
     if (paramValue == PARAM_NOTSET){
-	if ((isInterdict_ == false) || (positiveG2_ == false)){
-	    MibSPar()->setEntry(MibSParams::useBendersCut, PARAM_OFF);
+	if (!isInterdict_){
+	    MibSPar()->setEntry(MibSParams::useBendersInterdictionCut, PARAM_OFF);
 	}else{
-	    MibSPar()->setEntry(MibSParams::useBendersCut, PARAM_ON);
-	    MibSPar()->setEntry(MibSParams::bendersCutType,
-                                MibSBendersCutTypeJustOneCut);
+	    MibSPar()->setEntry(MibSParams::useBendersInterdictionCut, PARAM_ON);
+	    MibSPar()->setEntry(MibSParams::bendersInterdictionCutType,
+                                MibSBendersInterdictionCutTypeJustOneCut);
 	}
     }
     else if (paramValue == PARAM_ON){
-	if ((isInterdict_ == false) || (positiveG2_ == false)){
-           std::cout << "The Benders cut is not valid for this problem.";
-           std::cout << std::endl;
-           MibSPar()->setEntry(MibSParams::useBendersCut, PARAM_OFF);
+	if (!isInterdict_){
+           std::cout << "The Benders cut is only valid for interdiction "
+                     << "problems." << std::endl
+                     << "Please use setInterdictionProblem() to indicate if "
+                     << "you do have an interdiction problem" << std::endl;
+           MibSPar()->setEntry(MibSParams::useBendersInterdictionCut, PARAM_OFF);
 	}
     }
-    if (MibSPar_->entry(MibSParams::useBendersCut) == PARAM_ON){
+    if (MibSPar_->entry(MibSParams::useBendersInterdictionCut) == PARAM_ON){
        defaultCutIsOn = true;
     }
 
-    //Param: "MibS_useGeneralNoGoodCut"
-    if ((turnOffOtherCuts == true) &&
-        (MibSPar_->entry(MibSParams::useNoGoodCut) == PARAM_NOTSET)){
-       MibSPar()->setEntry(MibSParams::useGeneralNoGoodCut, PARAM_OFF);
+    //Param: "MibS_useGeneralizedNoGoodCut"
+    if ((turnOffDefaultCuts == true) &&
+        (MibSPar_->entry(MibSParams::useGeneralizedNoGoodCut) == PARAM_NOTSET)){
+       MibSPar()->setEntry(MibSParams::useGeneralizedNoGoodCut, PARAM_OFF);
     }
     
-    paramValue = MibSPar_->entry(MibSParams::useGeneralNoGoodCut);
+    paramValue = MibSPar_->entry(MibSParams::useGeneralizedNoGoodCut);
 
     if (paramValue == PARAM_NOTSET){
        if (allLinkingBin_ == false){
-          MibSPar()->setEntry(MibSParams::useGeneralNoGoodCut, PARAM_OFF);
+          MibSPar()->setEntry(MibSParams::useGeneralizedNoGoodCut, PARAM_OFF);
        }else if (defaultCutIsOn == false){
-          MibSPar()->setEntry(MibSParams::useGeneralNoGoodCut, PARAM_ON);
+          MibSPar()->setEntry(MibSParams::useGeneralizedNoGoodCut, PARAM_ON);
        }
     }else if ((paramValue == PARAM_ON) && (allLinkingBin_ == false)){
-       std::cout << "Generalized no-good cut is not valid for this problem.";
+       std::cout << "The generalized no-good cut is only valid when "
+                 << "all linking variables are binary.";
        std::cout << std::endl;
-       MibSPar()->setEntry(MibSParams::useGeneralNoGoodCut, PARAM_OFF);
+       MibSPar()->setEntry(MibSParams::useGeneralizedNoGoodCut, PARAM_OFF);
     }
-    if (MibSPar_->entry(MibSParams::useGeneralNoGoodCut) == PARAM_ON){
+    if (MibSPar_->entry(MibSParams::useGeneralizedNoGoodCut) == PARAM_ON){
        defaultCutIsOn = true;
     }
     
-    //Param: "MibS_usePureIntegerCut"
-    if ((turnOffOtherCuts == true) &&
-        (MibSPar_->entry(MibSParams::usePureIntegerCut) == PARAM_NOTSET)){
-       MibSPar()->setEntry(MibSParams::usePureIntegerCut, PARAM_OFF);
+    //Param: "MibS_useImprovingDirectionIC" 
+    if ((turnOffDefaultCuts == true) &&
+        (MibSPar_->entry(MibSParams::useImprovingDirectionIC) == PARAM_NOTSET)){
+       MibSPar()->setEntry(MibSParams::useImprovingDirectionIC, PARAM_OFF);
+    }
+
+    paramValue = MibSPar_->entry(MibSParams::useImprovingDirectionIC);
+    
+    if (paramValue == PARAM_NOTSET){
+       if (isPureInteger_ == false || isLowerCoeffInt_ == false || 
+           isLowerObjInt_ == false || isInterdict_ == true ||
+           lowerRowSignsConsistent_ == false || upperRowSignsConsistent_ == false){
+          MibSPar()->setEntry(MibSParams::useImprovingDirectionIC, PARAM_OFF);
+       }else{
+          MibSPar()->setEntry(MibSParams::useImprovingDirectionIC, PARAM_ON);
+       }
+    }else if (paramValue == PARAM_ON){
+       if ((isPureInteger_ == false) || (isLowerCoeffInt_ == false)){
+          std::cout << "The improving direction intersection cut is only valid "
+                    << "for problems with integer lower-level constraints "
+                    << "matrix.";
+          std::cout << std::endl;
+          MibSPar()->setEntry(MibSParams::useImprovingDirectionIC, PARAM_OFF);
+       }
+       if (isLowerObjInt_ == false){
+          std::cout << "The improving direction intersection cut is only valid "
+                    << "for problems with integer lower-level objective "
+                    << "coefficients.";
+          std::cout << std::endl;
+          MibSPar()->setEntry(MibSParams::useImprovingDirectionIC, PARAM_OFF);
+       }
+    }
+    if (MibSPar_->entry(MibSParams::useImprovingDirectionIC) == PARAM_ON){
+       defaultCutIsOn = true;
+       if (MibSPar_->entry(MibSParams::IDICGenStrategy) ==
+           MibSIDICGenStrategyNotSet){
+          MibSPar()->setEntry(MibSParams::IDICGenStrategy,
+                              MibSIDICGenStrategyAlways);
+       }
+    }
+
+    //Param: "MibS_useImprovingSolutionIC" 
+    if ((turnOffDefaultCuts == true) &&
+        (MibSPar_->entry(MibSParams::useImprovingSolutionIC) == PARAM_NOTSET)){
+       MibSPar()->setEntry(MibSParams::useImprovingSolutionIC, PARAM_OFF);
+    }
+
+    paramValue = MibSPar_->entry(MibSParams::useImprovingSolutionIC);
+    
+    if (paramValue == PARAM_NOTSET){
+       if (lowerRowSignsConsistent_ == false || upperRowSignsConsistent_ == false ||
+           isPureInteger_ == false || isLowerCoeffInt_ == false ||
+           (MibSPar_->entry(MibSParams::bilevelFreeSetTypeISIC) ==
+            MibSBilevelFreeSetTypeISICWithNewLLSol && isLowerObjInt_ == false)){
+          MibSPar()->setEntry(MibSParams::useImprovingSolutionIC, PARAM_OFF);
+       }else{
+          MibSPar()->setEntry(MibSParams::useImprovingSolutionIC, PARAM_ON);
+       }
+    }else if (paramValue == PARAM_ON){
+       if ((isPureInteger_ == false) || (isLowerCoeffInt_ == false)){
+          std::cout << "The improving solution intersection cut is only valid "
+                    << "for pure integer problems with integer lower-level "
+                    << "constraints matrix.";
+          std::cout << std::endl;
+          MibSPar()->setEntry(MibSParams::useImprovingSolutionIC, PARAM_OFF);
+       }
+       if (MibSPar_->entry(MibSParams::bilevelFreeSetTypeISIC) ==
+           MibSBilevelFreeSetTypeISICWithNewLLSol && isLowerObjInt_ == false){
+          std::cout << "The improving solution intersection cut (type II) are "
+                    << "only valid for problems with integer lower-level "
+                    << "objective coefficients.";
+          std::cout << std::endl;
+          MibSPar()->setEntry(MibSParams::useImprovingSolutionIC, PARAM_OFF);
+       }
+    }
+    if (MibSPar_->entry(MibSParams::useImprovingSolutionIC) == PARAM_ON){
+       switch (MibSPar_->entry(MibSParams::ISICGenStrategy)) {
+        case MibSISICGenStrategyNotSet:
+          MibSPar()->setEntry(MibSParams::ISICGenStrategy, MibSISICGenStrategyLInt);
+        case MibSISICGenStrategyLInt:
+          MibSPar()->setEntry(MibSParams::solveSecondLevelWhenLVarsInt, 1);
+          break;
+        case MibSISICGenStrategyXYInt:
+          MibSPar()->setEntry(MibSParams::solveSecondLevelWhenXYVarsInt, 1);
+          break;
+        case MibSISICGenStrategyYInt:
+          MibSPar()->setEntry(MibSParams::solveSecondLevelWhenYVarsInt, 1);
+          break;
+        case MibSISICGenStrategyYLInt:
+          MibSPar()->setEntry(MibSParams::solveSecondLevelWhenYVarsInt, 1);
+          MibSPar()->setEntry(MibSParams::solveSecondLevelWhenLVarsInt, 1);
+          break;
+        case MibSISICGenStrategyAlways:
+          MibSPar()->setEntry(MibSParams::solveSecondLevelEveryIteration, 1);
+          break;
+        case MibSISICGenStrategyAlwaysRoot:
+          MibSPar()->setEntry(MibSParams::solveSecondLevelEveryIterationRoot, 1);
+          break;
+       }
+    }
+
+    //Param: "MibS_useHyperCubeIC"
+    if ((turnOffDefaultCuts == true) &&
+        (MibSPar_->entry(MibSParams::useHypercubeIC) == PARAM_NOTSET)){
+       MibSPar()->setEntry(MibSParams::useHypercubeIC, PARAM_OFF);
     }
     
-    paramValue = MibSPar_->entry(MibSParams::usePureIntegerCut);
+    paramValue = MibSPar_->entry(MibSParams::useHypercubeIC);
+    
+    if (paramValue == PARAM_NOTSET){
+	if(defaultCutIsOn == false || isPureInteger_ == false){
+           MibSPar()->setEntry(MibSParams::useHypercubeIC, PARAM_ON);
+	}
+    }
+    
+    //Param: "MibS_useIntegerNoGoodCut"
+    if ((turnOffDefaultCuts == true) &&
+        (MibSPar_->entry(MibSParams::useIntegerNoGoodCut) == PARAM_NOTSET)){
+       MibSPar()->setEntry(MibSParams::useIntegerNoGoodCut, PARAM_OFF);
+    }
+    
+    paramValue = MibSPar_->entry(MibSParams::useIntegerNoGoodCut);
 
     if (paramValue == PARAM_NOTSET){
-       if ((isPureInteger_ == false) || (isUpperCoeffInt_ == false)
-           || (isLowerCoeffInt_ == false)){
-          MibSPar()->setEntry(MibSParams::usePureIntegerCut, PARAM_OFF);
-       }else if (defaultCutIsOn == false){
-          MibSPar()->setEntry(MibSParams::usePureIntegerCut, PARAM_ON);
-       }
+       MibSPar()->setEntry(MibSParams::useIntegerNoGoodCut, PARAM_OFF);
     }else if((paramValue == PARAM_ON) &&
              ((isPureInteger_ == false) ||
               (isUpperCoeffInt_ == false) ||
               (isLowerCoeffInt_ == false))){
-       std::cout << "The pure integer cut is not valid for this problem.";
+       std::cout << "The integer no-good cut is only valid for pure integer "
+                 << "problems with integer constraint matrices";
        std::cout << std::endl;
-       MibSPar()->setEntry(MibSParams::usePureIntegerCut, PARAM_OFF);
-    }
-    if (MibSPar_->entry(MibSParams::usePureIntegerCut) == PARAM_ON){
-	defaultCutIsOn = true;
+       MibSPar()->setEntry(MibSParams::useIntegerNoGoodCut, PARAM_OFF);
     }
 
-    //Param: "MibS_useInterSectionCut" (MibSIntersectionCutTypeHypercubeIC) 
-    if ((turnOffOtherCuts == true) &&
-        (MibSPar_->entry(MibSParams::useTypeHypercubeIC) == PARAM_NOTSET)){
-       MibSPar()->setEntry(MibSParams::useTypeHypercubeIC, PARAM_OFF);
-    }
-    
-    paramValue = MibSPar_->entry(MibSParams::useTypeHypercubeIC);
-    
-    if (paramValue == PARAM_NOTSET){
-	if(defaultCutIsOn == false){
-           MibSPar()->setEntry(MibSParams::useTypeHypercubeIC, PARAM_ON);
-           /*MibSPar()->setEntry(MibSParams::intersectionCutType,
-             MibSIntersectionCutTypeHypercubeIC);*/
-	}
-    }
-    
-    //Param: "MibS_branchProcedure"
     MibSBranchingStrategy branchPar = static_cast<MibSBranchingStrategy>
 	  (MibSPar_->entry(MibSParams::branchStrategy));
     if (branchPar == MibSBranchingStrategyNotSet){
-       if ((isInterdict_ == true) || (numUpperInt <= numLowerInt)){
+       if (isInterdict_ == true){
           MibSPar()->setEntry(MibSParams::branchStrategy,
                               MibSBranchingStrategyLinking);
-          if (printProblemInfo == true){
-             std::cout <<
-                "Default branching strategy is MibSBranchingStrategyLinking.";
-             std::cout << std::endl;
-          }
        }else{
           MibSPar()->setEntry(MibSParams::branchStrategy,
                               MibSBranchingStrategyFractional);
-          if (printProblemInfo == true){
-             std::cout <<
-                "Default branching strategy is MibSBranchingStrategyFractional.";
-             std::cout << std::endl;
+       }
+    }
+
+}
+
+//#############################################################################
+void
+MibSModel::printProblemInfo(){
+   
+    std::cout << "=======================================" << std::endl
+              << "Problem structure            "<<std::endl
+              << "======================================="<<std::endl
+              << std::endl
+              << "Number of UL Variables (total): " << upperDim_ << std::endl
+              << "Number of UL Variables (integer): " << numUpperInt_ << std::endl
+              << "Number of LL Variables (total): " << lowerDim_<<std::endl
+              << "Number of LL Variables (integer): " << numLowerInt_ << std::endl
+              << "Number of UL Rows: " << upperRowNum_<<std::endl
+              << "Number of LL Rows: " << lowerRowNum_<<std::endl;
+
+    std::string stochasticityType(MibSPar_->entry
+				  (MibSParams::stochasticityType));
+    if (stochasticityType != "deterministic"){
+       std::cout << "This instance is a stochastic problem ("
+                 << stochasticityType << ")." << std::endl
+                 << "Number of scenarios: " << numScenarios_ << std::endl
+                 << "Number of LL Variables per scenario: "
+                 << truncLowerDim_ << std::endl
+                 << "Number of LL Rows per scenario: "
+                 << truncLowerRowNum_ << std::endl;
+    }
+    
+    
+    if (isInterdict_ == true){
+       std::cout << "This instance is an interdiction problem." << std::endl;
+    }
+    
+    if (isPureInteger_ == true){
+       std::cout << "This instance is a pure integer problem." << std::endl;
+    } else{
+       std::cout << "This instance is a mixed integer problem." << std::endl;
+    }
+    
+    if (allUpperBin_ == true){
+       std::cout << "All upper level variables are binary." << std::endl;
+    }
+    
+    if (allLowerBin_ == true){
+       std::cout << "All lower level variables are binary." << std::endl; 
+    }
+    
+    if (positiveA1_ == true && upperRowNum_ > 0){
+       std::cout << "Coefficient matrix of upper level variables in upper level problem is non-negative." << std::endl;
+    }
+    
+    if (positiveG1_ == true && upperRowNum_ > 0){
+       std::cout << "Coefficient matrix of lower level variables in upper level problem is non-negative." << std::endl;
+    }
+    
+    if (positiveA2_ == true){
+       std::cout << "Coefficient matrix of upper level variables in lower level problem is non-negative." << std::endl;
+    }
+    
+    if (positiveG2_ == true){
+       std::cout << "Coefficient matrix of lower level variables in upper level problem is non-negative." << std::endl;
+    }
+    
+    if (negativeA1_ == true && upperRowNum_ > 0){
+       std::cout << "Coefficient matrix of upper level variables in upper level problem is non-negative." << std::endl;
+    }
+    
+    if (negativeG1_ == true && upperRowNum_ > 0){
+       std::cout << "Coefficient matrix of lower level variables in upper level problem is non-positive." << std::endl;
+    }
+    
+    if (negativeA2_ == true){
+       std::cout << "Coefficient matrix of upper level variables in lower level problem is non-positive." << std::endl;
+    }
+    
+    if (negativeG2_ == true){
+       std::cout << "Coefficient matrix of lower level variables in upper level problem is non-positive." << std::endl;
+    }
+
+    if (upperRowNum_ > 0){
+       if (allUpperRowsPositive_){
+          std::cout << "All rows at the upper level have non-negative coefficients"
+                    << std::endl;
+       }else if (allUpperRowsNegative_){
+          std::cout << "All rows at the upper level have non-positive coefficients"
+                    << std::endl;
+       }else if (upperRowSignsConsistent_){
+          std::cout << "All rows at the upper level have consistent signs"
+                    << std::endl;
+       }
+    }
+    
+    if (allLowerRowsPositive_){
+       std::cout << "All rows at the lower level have non-negative coefficients"
+                 << std::endl;
+    }else if (allLowerRowsNegative_){
+       std::cout << "All rows at the lower level have non-positive coefficients"
+                 << std::endl;
+    }else if (lowerRowSignsConsistent_){
+       std::cout << "All rows at the lower level have consistent signs"
+                 << std::endl;
+    }
+    
+    std::cout << "Degree of objective alignment: " << objAlignment_
+              << std::endl;
+
+    std::cout << std::endl
+              << "=======================================" << std::endl
+              << "Parameter Settings                     " << std::endl
+              << "=======================================" << std::endl
+              << std::endl;
+
+    if (MibSPar_->entry(MibSParams::branchStrategy) ==
+        MibSBranchingStrategyLinking){
+       std::cout << "Branching strategy is to prioritize branching on linking variables."
+                 << std::endl;
+    }else if (MibSPar_->entry(MibSParams::branchStrategy) ==
+              MibSBranchingStrategyLower){
+       std::cout << "Branching strategy is to branch on variables with fractional values,"
+                 << " lower-level variables first." << std::endl;
+    }else{
+       std::cout << "Branching strategy is to branch only on variable with fractional values."
+                 << std::endl;
+    }
+    
+    if (MibSPar_->entry(MibSParams::milpCutStrategy) == MibSMILPCutStrategyNone){ 
+       std::cout << "Generic MILP cuts will not be generated.";
+       std::cout << std::endl; 
+    }else{
+       std::cout << "Generic MILP cuts will be generated.";
+       std::cout << std::endl; 
+    }
+
+    if(MibSPar_->entry(MibSParams::useBendersBinaryCut) == PARAM_ON){
+       std::cout << "Benders binary cut generator is on.";
+       std::cout << std::endl;
+    }
+    
+    if (MibSPar_->entry(MibSParams::useBendersInterdictionCut) == PARAM_ON){
+       if (MibSPar_->entry(MibSParams::bendersInterdictionCutType) ==
+           MibSBendersInterdictionCutTypeJustOneCut){
+          std::cout << "Benders interdiction cut generator (just one cut) is on.";
+          std::cout << std::endl;
+       }else{
+          std::cout << "Benders interdiction cut generator (multiple cuts) is on.";
+          std::cout << std::endl;
+       }
+    }
+    
+    if (MibSPar_->entry(MibSParams::useIntegerNoGoodCut) == PARAM_ON){
+       std::cout << "Integer no-good cut generator is on."<< std::endl;
+    }
+    
+    if (MibSPar_->entry(MibSParams::useNoGoodCut) == PARAM_ON){
+       std::cout << "No-good cut generator is on."<< std::endl;
+    }
+    
+    if (MibSPar_->entry(MibSParams::useGeneralizedNoGoodCut) == PARAM_ON){
+       std::cout << "Generalized no-good cut generator is on."<< std::endl;
+    }
+    
+    if (MibSPar_->entry(MibSParams::useImprovingSolutionIC) == PARAM_ON){
+       if (MibSPar_->entry(MibSParams::bilevelFreeSetTypeISIC) ==
+           MibSBilevelFreeSetTypeISICWithLLOptSol){
+          std::cout << "Improving solution intersection cut generator "
+                    << "(Type I) is on." << std::endl;
+       }else{
+          std::cout << "Improving solution intersection cut generator "
+                    << "(Type II) is on." << std::endl;
+       }              
+       switch (MibSPar_->entry(MibSParams::ISICGenStrategy)){
+        case MibSISICGenStrategyLInt:
+          std::cout << "ISICs will be used to separate solutions "
+                    << "with integer linking variables." << std::endl;
+          break;
+        case MibSISICGenStrategyYInt:
+          std::cout << "ISICs will be used to separate solutions "
+                    << "with integer lower-level variables." << std::endl;
+          break;
+        case MibSISICGenStrategyYLInt:
+          std::cout << "ISICs will be used to separate solutions "
+                    << "with integer linking or lower-level variables." << std::endl;
+          break;
+        case MibSISICGenStrategyXYInt:
+          std::cout << "ISICs will be used to separate only solutions "
+                    << "that are fully integer." << std::endl;
+          break;
+        case MibSISICGenStrategyAlwaysRoot:
+          std::cout << "ISICs will be used to separate fractional solutions "
+                    << "only in the root node." << std::endl;
+          break;
+        case MibSISICGenStrategyAlways:
+          std::cout << "ISICs will be used to separate all solutions."
+                    << std::endl;
+          break;
+       }
+    }
+
+    if (MibSPar_->entry(MibSParams::useImprovingDirectionIC) == PARAM_ON){
+       std::cout << "Improving direction intersection cut generator is on."
+                 << std::endl;
+       switch (MibSPar_->entry(MibSParams::IDICGenStrategy)){
+        case MibSIDICGenStrategyLInt:
+          std::cout << "IDICs will be used to separate solutions "
+                    << "with integer linking variables." << std::endl;
+          break;
+        case MibSIDICGenStrategyYInt:
+          std::cout << "IDICs will be used to separate solutions "
+                    << "with integer lower-level variables." << std::endl;
+          break;
+        case MibSIDICGenStrategyYLInt:
+          std::cout << "IDICs will be used to separate solutions "
+                    << "with integer linking or lower-level variables." << std::endl;
+          break;
+        case MibSIDICGenStrategyXYInt:
+          std::cout << "IDICs will be used to separate only solutions "
+                    << "that are fully integer." << std::endl;
+          break;
+        case MibSIDICGenStrategyAlwaysRoot:
+          std::cout << "IDICs will be used to separate fractional solutions "
+                    << "only in the root node." << std::endl;
+          break;
+        case MibSIDICGenStrategyAlways:
+          std::cout << "IDICs will be used to separate all solutions."
+                    << std::endl;
+          break;
+       }
+    }
+
+    if (MibSPar_->entry(MibSParams::useHypercubeIC) == PARAM_ON){
+       std::cout << "Hypercube intersection cut generator is on."
+                 << std::endl;
+    }
+
+    if (MibSPar_->entry(MibSParams::solveSecondLevelEveryIteration) ==
+        PARAM_OFF &&
+        MibSPar_->entry(MibSParams::solveSecondLevelWhenXYVarsInt) ==
+        PARAM_OFF &&
+        MibSPar_->entry(MibSParams::solveSecondLevelWhenXVarsInt) ==
+        PARAM_OFF &&
+        MibSPar_->entry(MibSParams::solveSecondLevelWhenLVarsInt) ==
+        PARAM_OFF &&
+        MibSPar_->entry(MibSParams::solveSecondLevelWhenLVarsFixed) ==
+        PARAM_OFF){
+       std::cout << "Second level problem will not be solved" << std::endl;
+    }else{
+       std::cout << "Second level problem will be solved";
+       if (MibSPar_->entry(MibSParams::solveSecondLevelEveryIteration) ==
+           PARAM_ON){
+          std::cout << " in every iteration.";
+       }else if (MibSPar_->entry(MibSParams::solveSecondLevelWhenLVarsInt) ==
+                 PARAM_ON){
+          std::cout << " when linking variables are integer.";
+       }else{
+          if (MibSPar_->entry(MibSParams::solveSecondLevelWhenLVarsFixed) == PARAM_ON){
+             std::cout << " when linking variables are fixed";
+             if (MibSPar_->entry(MibSParams::solveSecondLevelWhenXVarsInt) ==
+                 PARAM_ON){
+                std::cout << std::endl
+                          << "  or first level variables are integer.";
+             }else if (MibSPar_->entry(MibSParams::solveSecondLevelWhenXYVarsInt) ==
+                       PARAM_ON){
+                std::cout << std::endl
+                          << "  or first and second level variables are integer.";
+             }else{
+                std::cout << ".";
+             }
+          }else{ 
+             if (MibSPar_->entry(MibSParams::solveSecondLevelWhenXVarsInt) ==
+                 PARAM_ON){
+                std::cout << " when first level variables are integer.";
+             }else if (MibSPar_->entry(MibSParams::solveSecondLevelWhenXYVarsInt) ==
+                       PARAM_ON){
+                std::cout << " when first and second level variables are integer.";
+             }
           }
        }
-    }else if (MibSPar_->entry(MibSParams::branchStrategy) ==
-              MibSBranchingStrategyLinking){
-       std::cout << "Branching strategy is MibSBranchingStrategyLinking.";
        std::cout << std::endl;
+    }
+    
+    if (MibSPar_->entry(MibSParams::computeBestUBWhenXVarsInt) ==
+        PARAM_OFF &&
+        MibSPar_->entry(MibSParams::computeBestUBWhenLVarsInt) ==
+        PARAM_OFF &&
+        MibSPar_->entry(MibSParams::computeBestUBWhenLVarsFixed) ==
+        PARAM_OFF){
+       std::cout << "Upper bounding problem will not be solved." << std::endl;
     }else{
-       std::cout << "Branching procedure is MibSBranchingStrategyFractional.";
+       std::cout << "Upper bounding problem will be solved";
+       if (MibSPar_->entry(MibSParams::computeBestUBWhenLVarsInt) == PARAM_ON){
+          std::cout << " when linking variables are integer.";
+       }else{
+          if (MibSPar_->entry(MibSParams::computeBestUBWhenLVarsFixed) == PARAM_ON){
+             std::cout << " when linking variables are fixed";
+             if (MibSPar_->entry(MibSParams::computeBestUBWhenXVarsInt) == PARAM_ON){
+                std::cout << " or first level variables are integer.";
+             }else{
+                std::cout << ".";
+             }
+          }else if (MibSPar_->entry(MibSParams::computeBestUBWhenXVarsInt) == PARAM_ON){
+             std::cout << " when first level variables are integer.";
+          }
+       }       
        std::cout << std::endl;
     }
-
-    if (printProblemInfo == true){
-	if(MibSPar_->entry(MibSParams::useIncObjCut) == PARAM_ON){
-           std::cout << "Increasing objective cut generator is on.";
-           std::cout << std::endl;
-	}
-
-	if (MibSPar_->entry(MibSParams::useBendersCut) == PARAM_ON){
-           if (MibSPar_->entry(MibSParams::bendersCutType) ==
-               MibSBendersCutTypeJustOneCut){
-              std::cout << "Benders cut generator (just one cut) is on.";
-              std::cout << std::endl;
-           }else{
-              std::cout << "Benders cut generator (multiple cuts) is on.";
-              std::cout << std::endl;
-           }
-	}
-        
-        if (MibSPar_->entry(MibSParams::usePureIntegerCut) == PARAM_ON){
-           std::cout << "Pure integer cut generator is on."<< std::endl;
-	}
-        
-	if (MibSPar_->entry(MibSParams::useNoGoodCut) == PARAM_ON){
-           std::cout << "No-good cut generator is on."<< std::endl;
-	}
-
-	if (MibSPar_->entry(MibSParams::useGeneralNoGoodCut) == PARAM_ON){
-           std::cout << "Generalized no-good cut generator is on."<< std::endl;
-	}
-
-        //if(MibSPar_->entry(MibSParams::useIntersectionCut) == PARAM_ON){
-	if (MibSPar_->entry(MibSParams::useTypeIC) == PARAM_ON){
-           std::cout << "Intersection cut IC generator is on." << std::endl;
-	}
-	if (MibSPar_->entry(MibSParams::useTypeWatermelon) == PARAM_ON){
-           std::cout << "watermelon IC generator is on." << std::endl;
-	}
-	if (MibSPar_->entry(MibSParams::useTypeHypercubeIC) == PARAM_ON){
-           std::cout << "hypercube IC generator is on." << std::endl;
-	}
-        //}
+    if(MibSPar_->entry(MibSParams::useLinkingSolutionPool) == PARAM_ON){
+       std::cout << "Linking solution pool will be used." << std::endl;
     }
-	
-    //Setting parameters of solving (VF) and (UB)
-    int solveSecondLevelWhenXYVarsInt(MibSPar_->entry(MibSParams::solveSecondLevelWhenXYVarsInt));
-    int solveSecondLevelWhenXVarsInt(MibSPar_->entry(MibSParams::solveSecondLevelWhenXVarsInt));
-    int solveSecondLevelWhenLVarsInt(MibSPar_->entry(MibSParams::solveSecondLevelWhenLVarsInt));
-    int solveSecondLevelWhenLVarsFixed(MibSPar_->entry(MibSParams::solveSecondLevelWhenLVarsFixed));
-    int computeBestUBWhenXVarsInt(MibSPar_->entry(MibSParams::computeBestUBWhenXVarsInt));
-    int computeBestUBWhenLVarsInt(MibSPar_->entry(MibSParams::computeBestUBWhenLVarsInt));
-    int computeBestUBWhenLVarsFixed(MibSPar_->entry(MibSParams::computeBestUBWhenLVarsFixed));
-
-    if ((solveSecondLevelWhenXYVarsInt == PARAM_NOTSET) &&
-        (solveSecondLevelWhenXVarsInt == PARAM_NOTSET) &&
-        (solveSecondLevelWhenLVarsInt == PARAM_NOTSET) &&
-        (solveSecondLevelWhenLVarsFixed == PARAM_NOTSET) &&
-        (computeBestUBWhenXVarsInt == PARAM_NOTSET) &&
-        (computeBestUBWhenLVarsInt == PARAM_NOTSET) &&
-        (computeBestUBWhenLVarsFixed == PARAM_NOTSET)){
-       MibSPar()->setEntry(MibSParams::solveSecondLevelWhenXYVarsInt, PARAM_ON);
-       MibSPar()->setEntry(MibSParams::solveSecondLevelWhenLVarsFixed, PARAM_ON);
-       MibSPar()->setEntry(MibSParams::computeBestUBWhenLVarsFixed, PARAM_ON);
+    else{
+       std::cout << "Linking solution pool will not be used." << std::endl;
     }
 
-    if (printProblemInfo == true){
-       if (MibSPar_->entry(MibSParams::solveSecondLevelWhenXYVarsInt) == PARAM_ON){
-          std::cout << "solveSecondLevelWhenXYVarsInt is set." << std::endl;
-       }
-    
-       if (MibSPar_->entry(MibSParams::solveSecondLevelWhenXVarsInt) == PARAM_ON){
-          std::cout << "solveSecondLevelWhenXVarsInt is set." <<std::endl;
-       }
-
-       if (MibSPar_->entry(MibSParams::solveSecondLevelWhenLVarsInt) == PARAM_ON){
-          std::cout << "solveSecondLevelWhenLVarsInt is set." <<std::endl;
-       }
-       
-       if (MibSPar_->entry(MibSParams::solveSecondLevelWhenLVarsFixed) == PARAM_ON){
-          std::cout << "solveSecondLevelWhenLVarsFixed is set." <<std::endl;
-       }
-       
-       if (MibSPar_->entry(MibSParams::computeBestUBWhenXVarsInt) == PARAM_ON){
-          std::cout << "computeBestUBWhenXVarsInt is set." <<std::endl;
-	}
-
-       if (MibSPar_->entry(MibSParams::computeBestUBWhenLVarsInt) == PARAM_ON){
-          std::cout << "computeBestUBWhenLVarsInt is set." <<std::endl;
-       }
-       
-       if (MibSPar_->entry(MibSParams::computeBestUBWhenLVarsFixed) == PARAM_ON){
-          std::cout << "computeBestUBWhenLVarsFixed is set." <<std::endl;
-       }
-    }
-    
-    //Setting "saveSeenLinkingSols" parameter
-    
-    if (MibSPar_->entry(MibSParams::useLinkingSolutionPool) == PARAM_NOTSET){
-       MibSPar()->setEntry(MibSParams::useLinkingSolutionPool, PARAM_ON);
-    }
-    
-    if (printProblemInfo == true){
-       if(MibSPar_->entry(MibSParams::useLinkingSolutionPool) == PARAM_ON){
-          std::cout << "Linking solution pool will be used." << std::endl;
-       }
-       else{
-          std::cout << "Linking solution pool will not be used." << std::endl;
-	}
-    }
     std::cout << std::endl;
-    
-    delete [] newRowSense;
+
+    //if (MibSPar_->entry(MibSParams::printParameters)){
+    //   writeParameters(std::cout);
+    //}
 }

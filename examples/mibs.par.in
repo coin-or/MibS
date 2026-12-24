@@ -1,0 +1,105 @@
+##### See https://coin-or.github.io/MibS/parameters.html
+
+##### Instance data and auxiliary file names
+
+Alps_instance @top_srcdir@/data/general/random/int0sum_i0_10.mps
+MibS_auxiliaryInfoFile @top_srcdir@/data/general/random/int0sum_i0_10.aux
+
+##### ALPS parameters
+##### For general control of the tree search
+
+#Alps_timeLimit                       3600
+#Alps_nodeLimit                       4000000
+#Alps_msgLevel                        1000
+#Alps_logFileLevel                    3
+#Alps_searchStrategy                  4
+#Alps_nodeLogInterval                 1
+
+##### BLIS heuristic parameters
+##### These are for the built-in MILP heurstics
+##### MibS has its own heuristics (see below)
+
+#Blis_heurStrategy                    0  
+#Blis_heurCallFrequency               2
+#Blis_heurRoundStartegy               0
+#Blis_heurRoundfrequency              0
+
+##### BLIS cut parameters
+##### These are for the built-in MILP cuts
+##### MibS has its own cuts (see below)
+
+#Blis_cutStrategy                     2
+#Blis_cutGenerationFrequency          2
+#Blis_denseConFactor                  5.0
+#Blis_scaleConFactor                  100000000.0
+
+#Blis_cutCliqueStrategy               0
+#Blis_cutGomoryStrategy               3
+#Blis_cutFlowCoverStrategy            0
+#Blis_cutKnapsackStrategy             0
+#Blis_cutMirStrategy                  0
+#Blis_cutOddHoleStrategy              0
+#Blis_cutProbingStrategy              0
+#Blis_cutTwoMirStrategy               0
+
+##### BLIS branching parameters
+##### This controls the strategy for choosing from among the candidates 
+##### The separate MibS strategy determines the list of candidates
+
+#Blis_branchStrategy                  1
+
+##### MibS parameters
+
+#MibS_usePreprocessor                 1
+
+#MibS_bilevelProblemType              0
+#MibS_objBoundStrategy                0
+#MibS_whichActiveConMethod            0
+#MibS_upperFileFormat                 0
+
+#MibS_solveSecondLevelWhenXYVarsInt   1
+#MibS_solveSecondLevelWhenXVarsInt    0
+#MibS_solveSecondLevelWhenLVarsInt    0
+#MibS_solveSecondLevelWhenLVarsFixed  0
+
+#MibS_computeBestUBWhenXVarsInt       1
+#MibS_computeBestUBWhenLVarsInt       0
+#MibS_computeBestUBWhenLVarsFixed     0
+
+#MibS_useLinkingSolutionPool          1
+#MibS_doDualFixing                    0
+#MibS_feasCheckSolver                 SYMPHONY
+#MibS_warmStartLL                     0
+#MibS_maxThreadsLL                    1
+#MibS_whichCutsLL                     2
+
+#MibS_useLowerObjHeuristic            0   
+#MibS_useObjCutHeuristic              0     
+#MibS_useWSHeuristic                  0         
+#MibS_useGreedyHeuristic              1     
+#MibS_heuristicNodeLim                10000
+
+#MibS_branchStrategy                  1 
+
+#MibS_cutStrategy                     2
+#MibS_maxCutDepth                     10
+#MibS_turnOffDefaultCuts              0
+#MibS_useFractionalCuts               0
+#MibS_useIntegerNoGoodCut             1
+#MibS_useValFuncCut                   1
+#MibS_useNoGoodCut                    1
+#MibS_useBendersBinaryCut             1
+#MibS_useBendersInterdictionCut       1
+#MibS_bendersInterdictionCutType      1
+#MibS_useGeneralizedNoGoodCut         1
+#MibS_useImprovingSolutionIC          1
+#MibS_bilevelFreeSetTypeISIC            0
+#MibS_useImprovingDirectionIC         1
+#MibS_useHypecubeIC                   1
+#MibS_useBoundCut                     1
+#MibS_boundCutOptimal                 1
+
+#MibS_blisCutStrategy                -1
+#MibS_blisBranchStrategy              0
+
+#MibS_inputFormat                     indexBased

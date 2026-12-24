@@ -6,7 +6,7 @@
 /*          Ted Ralphs, Lehigh University                                    */
 /*          Sahar Tahernajad, Lehigh University                              */
 /*                                                                           */
-/* Copyright (C) 2007-2019 Lehigh University, Scott DeNegre, and Ted Ralphs. */
+/* Copyright (C) 2007-2023 Lehigh University, Scott DeNegre, and Ted Ralphs. */
 /* All Rights Reserved.                                                      */
 /*                                                                           */
 /* This software is licensed under the Eclipse Public License. Please see    */
@@ -37,11 +37,13 @@ class MIBSLIB_EXPORT MibSParams : public AlpsParameterSet {
      isBilevelBranchProb,
      warmStartLL,
      doDualFixing,
-     useUBDecompose,
-     turnOffOtherCuts,
+     turnOffDefaultCuts,
      printProblemInfo,
      allowRemoveCut,
      useNewPureIntCut,
+     printParameters,
+     solveInstance,
+     useUBDecompose,
      useProgresHedg,
      endOfBoolParams
   };
@@ -53,9 +55,9 @@ class MIBSLIB_EXPORT MibSParams : public AlpsParameterSet {
      maxNumActiveCons,
      bilevelProblemType,
      bilevelCutTypes,
-     cutStrategy,
+     miblpCutStrategy,
      objBoundStrategy,
-     blisCutStrategy,
+     milpCutStrategy,
      blisBranchStrategy,
      branchStrategy,
      upperFileFormat,
@@ -66,22 +68,26 @@ class MIBSLIB_EXPORT MibSParams : public AlpsParameterSet {
      useObjCutHeuristic,
      useWSHeuristic,
      useGreedyHeuristic,
-     usePureIntegerCut,
+     heuristicNodeLim,
+     useIntegerNoGoodCut,
      useNoGoodCut,
-     useGeneralNoGoodCut,
-     useIncObjCut,
-     useBendersCut,
-     bendersCutType,
-     useIntersectionCut,
-     //intersectionCutType,
-     useTypeIC,
-     useTypeWatermelon,
-     useTypeHypercubeIC,
-     useTypeTenderIC,
-     useTypeHybridIC,
-     bilevelFreeSetTypeIC,
+     useGeneralizedNoGoodCut,
+     useBendersBinaryCut,
+     useBendersInterdictionCut,
+     bendersInterdictionCutType,
+     useImprovingSolutionIC,
+     ISICGenStrategy,
+     bilevelFreeSetTypeISIC,
+     useImprovingDirectionIC,
+     IDICGenStrategy,
+     useHypercubeIC,
+     useTenderIC,
+     useHybridIC,
+     solveSecondLevelEveryIteration,
+     solveSecondLevelEveryIterationRoot,
      solveSecondLevelWhenXYVarsInt,
      solveSecondLevelWhenXVarsInt,
+     solveSecondLevelWhenYVarsInt,
      solveSecondLevelWhenLVarsInt,
      solveSecondLevelWhenLVarsFixed,
      computeBestUBWhenXVarsInt,
@@ -112,6 +118,7 @@ class MIBSLIB_EXPORT MibSParams : public AlpsParameterSet {
      incDistA2DenumSAA,
      iterationLimitPH,
      nodeLimitPHSubprob,
+     maxCutDepth,
      endOfIntParams
   };
 
@@ -131,6 +138,8 @@ class MIBSLIB_EXPORT MibSParams : public AlpsParameterSet {
       feasCheckSolver,
       inputFormat,
       stochasticityType,
+      writeInstanceFile,
+      writeSolnFile,
       endOfStrParams
   };
 
@@ -156,6 +165,7 @@ class MIBSLIB_EXPORT MibSParams : public AlpsParameterSet {
 		     static_cast<int>(endOfStrArrayParams)
 		     )
     {
+      prefix_ = "MibS";
       createKeywordList();
       setDefaultEntries();
     }

@@ -6,12 +6,16 @@
 /*          Ted Ralphs, Lehigh University                                    */
 /*          Sahar Tahernajad, Lehigh University                              */
 /*                                                                           */
-/* Copyright (C) 2007-2019 Lehigh University, Scott DeNegre, and Ted Ralphs. */
+/* Copyright (C) 2007-2023 Lehigh University, Scott DeNegre, and Ted Ralphs. */
 /* All Rights Reserved.                                                      */
 /*                                                                           */
 /* This software is licensed under the Eclipse Public License. Please see    */
 /* accompanying file for terms.                                              */
 /*===========================================================================*/
+
+#include <algorithm>
+#include <utility>
+#include <vector>
 
 #include "MibSBranchStrategyStrong.hpp"
 #include "MibSModel.hpp"
@@ -44,6 +48,15 @@ MibSBranchStrategyStrong::~MibSBranchStrategyStrong()
 
 //#############################################################################
 
+/** For ranking branching candidates: the more infeasible first. */
+static bool
+moreInfeasible(const std::pair<double, int> &a, const std::pair<double, int> &b)
+{
+    return a.first > b.first;
+}
+
+//#############################################################################
+
 /** Create a set of candidate branching objects. */
 int 
 MibSBranchStrategyStrong::createCandBranchObjects(int numPassesLeft, double ub)
@@ -69,7 +82,6 @@ MibSBranchStrategyStrong::createCandBranchObjects(int numPassesLeft, double ub)
     
     BlisModel *model = dynamic_cast<BlisModel *>(model_);
     MibSModel *mibsmodel = dynamic_cast<MibSModel *>(model);
-    MibSBilevel *bS = mibsmodel->bS_;
     OsiSolverInterface * solver = model->solver();
     
     int numCols = model->getNumCols();
@@ -83,16 +95,10 @@ MibSBranchStrategyStrong::createCandBranchObjects(int numPassesLeft, double ub)
     
     BlisStrong * candStrongs = new BlisStrong [maxStrongLen];
 
-    double etol = mibsmodel->etol_;
-    int uN = mibsmodel->upperDim_;
-    int * upperColInd = mibsmodel->getUpperColInd();
-    int * fixedInd = mibsmodel->fixedInd_;
     char * colType = mibsmodel->colType_;
 
-    // If upper-level variable is fixed -> fixedVar = 1
-    int *fixedVar = new int[numCols]();
 
-    int *candidate = new int[numCols]();
+    bool *candidate = new bool[numCols]();
     
 
     //------------------------------------------------------
@@ -132,12 +138,8 @@ MibSBranchStrategyStrong::createCandBranchObjects(int numPassesLeft, double ub)
 	sumDeg = 0.0; 
 	numInfs = 0;
 
-	BcpsObject * object = NULL;
-
         int preferDir;        
-	int leastFrac = 0;
         double infeasibility;
-        double minInf = ALPS_ZERO;
         
 	for (i = 0; i < maxStrongLen; ++i) {
 	    candStrongs[i].bObject = NULL;
@@ -145,118 +147,41 @@ MibSBranchStrategyStrong::createCandBranchObjects(int numPassesLeft, double ub)
 	
 	strongLen = 0;
 
-	MibSBranchingStrategy branchPar = static_cast<MibSBranchingStrategy>
-	    (mibsmodel->MibSPar_->entry(MibSParams::branchStrategy));
+	// The variables MibS_branchStrategy allows branching on
+	numInfs = mibsmodel->findBranchingCandidates(saveSolution, candidate);
 
-	int index(0), found(0);
-	double value(0.0);
-
-	if(branchPar == MibSBranchingStrategyLinking){
-	    for (i = 0; i < uN; ++i){
-		index = upperColInd[i];
-		if (fabs(lower[index]-upper[index])<=etol){
-		    fixedVar[index]=1;
-		}
-	    }
-	}
-
+	// Rank them, most infeasible first, and evaluate the first
+	// maxStrongLen. Linking variables that are not fixed can be candidates
+	// at integral values (infeasibility 0); they stay in column order.
+	std::vector<std::pair<double, int> > ranked; // (infeasibility, object)
+	objInd = -1;
 	for (i = 0; i < numCols; ++i) {
-	    if(colType[i] == 'C'){
-		candidate[i] = 0;
+	    if (colType[i] == 'C') {
+		continue;
 	    }
-	    else{
-		candidate[i] = 2;
-		value = saveSolution[i];
-		infeasibility = fabs(floor(value + 0.5) - value);
-		if(branchPar == MibSBranchingStrategyLinking){
-		    if((fixedInd[i] == 1) && (fabs(infeasibility) > etol)){
-			found = 1;
-			break;
-		    }
-		    if((bS->isLinkVarsFixed_ == true) && (bS->isIntegral_ == false)){
-			if(fabs(infeasibility) > etol){
-			    candidate[i] = 1;
-			}
-		    }
-		    else if((fixedInd[i] == 1) && (((found == 0) &&
-						    (fixedVar[i] != 1)) ||
-						   (fabs(infeasibility) > etol))){
-			candidate[i] = 1;
-		    }
-		}
-		else if(infeasibility > etol){
-		    candidate[i] = 1;
-		}
+	    // model->objects() has the integer variables in column order
+	    objInd++;
+	    if (!candidate[i]) {
+		continue;
 	    }
+	    intObject = dynamic_cast<BlisObjectInt *>(model->objects(objInd));
+	    assert(intObject->columnIndex() == i);
+	    infeasibility = intObject->infeasibility(model, preferDir);
+	    // Increase estimated degradation to solution
+	    sumDeg += intObject->pseudocost().getScore();
+	    ranked.push_back(std::make_pair(infeasibility, objInd));
 	}
+	std::stable_sort(ranked.begin(), ranked.end(), moreInfeasible);
 
-	//*******
-	
-	//for (i = 0; i < numObjects; ++i) {
-            
-            // TODO: currently all integer object.
-	    //intObject = dynamic_cast<BlisObjectInt *>(model->objects(i));
-	    //infeasibility = intObject->infeasibility(model, preferDir);
-            
-	    //if (infeasibility) {
-
-	index = -1;
-	for (i = 0; i < numCols; ++i) {
-	    if(candidate[i] != 0){
-		index ++;
-		object = model->objects(index);
-	    }
-
-	    if (candidate[i] == 1) {
-		++numInfs;
-                intObject = dynamic_cast<BlisObjectInt *>(object);
-		infeasibility = intObject->infeasibility(model, preferDir);
-		
-		// Increase estimated degradation to solution
-		sumDeg += intObject->pseudocost().getScore();
-		
-		// Check for suitability based on infeasibility.
-                if ((infeasibility > minInf) ||
-		    ((branchPar == MibSBranchingStrategyLinking) &&
-		     (found == 0))){
-		    
-                    if (candStrongs[leastFrac].bObject) {
-                        // The slot already has one, free it.
-                        delete candStrongs[leastFrac].bObject;
-                    }
-                    
-                    // Create new branching object.
-		    candStrongs[leastFrac].bObject = 
-			intObject->createBranchObject(model, preferDir);
-
-		    candStrongs[leastFrac].bObject->setUpScore(infeasibility);
-                    candStrongs[leastFrac].bObject->setObjectIndex(i);
-                    candStrongs[leastFrac].objectIndex = i;
-                    
-		    strongLen = CoinMax(strongLen, leastFrac + 1);
-                    
-                    // Find an empty or the worst slot.
-		    leastFrac = -1;
-		    minInf = ALPS_INFINITY;
-                    
-		    for(j = 0; j < maxStrongLen; ++j) {
-                        if (!candStrongs[j].bObject) {
-                            // j is an empty slots.
-                            minInf = ALPS_ZERO;
-                            leastFrac = j;
-                            break;
-                        }
-			//sahar:To Do:If there is no fractional valued var, we consider
-			//the first "maxStrongLen" objects 
-			else if(((branchPar == MibSBranchingStrategyFractional)
-				 || (found == 1)) &&
-				(candStrongs[j].bObject->getUpScore() < minInf)){
-			    minInf = candStrongs[j].bObject->getUpScore();
-			    leastFrac = j;
-			}
-		    }
-		}
-	    }
+	strongLen = CoinMin(static_cast<int>(ranked.size()), maxStrongLen);
+	for (j = 0; j < strongLen; ++j) {
+	    objInd = ranked[j].second;
+	    intObject = dynamic_cast<BlisObjectInt *>(model->objects(objInd));
+	    infeasibility = intObject->infeasibility(model, preferDir);
+	    candStrongs[j].bObject =
+		intObject->createBranchObject(model, preferDir);
+	    candStrongs[j].bObject->setUpScore(infeasibility);
+	    candStrongs[j].objectIndex = objInd;
 	}
 
 	if (numInfs) {
@@ -320,6 +245,13 @@ MibSBranchStrategyStrong::createCandBranchObjects(int numPassesLeft, double ub)
 	}
     }
 
+    if (!numInfs && bStatus != -2) {
+	// See MibSBranchStrategyPseudo::createCandBranchObjects()
+	throw CoinError("No variable to branch on at an unpruned node",
+			"createCandBranchObjects",
+			"MibSBranchStrategyStrong");
+    }
+
     //------------------------------------------------------
     // Now we have a set of candidate branching object, evaluate them.
     //------------------------------------------------------
@@ -378,8 +310,6 @@ MibSBranchStrategyStrong::createCandBranchObjects(int numPassesLeft, double ub)
         // Strong branching
         //--------------------------------------------------------
         
-        // set true to say look at all even if some fixed (experiment)
-	bool solveAll = false;
 	int saveLimit;
         
 	CoinWarmStart * ws = solver->getWarmStart();
@@ -403,7 +333,16 @@ MibSBranchStrategyStrong::createCandBranchObjects(int numPassesLeft, double ub)
 #if 1
             objInd = candStrongs[i].bObject->getObjectIndex();
             colInd = model->getIntColIndices()[objInd];
-            lpX = saveSolution[colInd];
+            lpX = CoinMin(CoinMax(saveSolution[colInd], saveLower[colInd]),
+                          saveUpper[colInd]);
+            if (floor(lpX) == ceil(lpX)) {
+                // An integral value (a linking variable that is not fixed).
+                // Evaluate the children the branching object creates,
+                // x <= v and x >= v + 1 (x <= v - 1 and x >= v when v is the
+                // upper bound), rather than two copies of this node. The
+                // bounds tightened below use this value too.
+                lpX += (lpX == floor(saveUpper[colInd])) ? -0.5 : 0.5;
+            }
             
             BlisStrongBranch(model, objValue, colInd, lpX,
                              saveLower, saveUpper,
@@ -608,6 +547,9 @@ MibSBranchStrategyStrong::createCandBranchObjects(int numPassesLeft, double ub)
 	    //    node will be reoptimised by the caller.
             //----------------------------------------------
             
+            // set true to say look at all even if some fixed (experiment)
+            bool solveAll = false;
+
 	    if (candStrongs[i].bObject->getUpScore() < ALPS_INFINITY) {
 		if(candStrongs[i].bObject->getDownScore() < ALPS_INFINITY) {
 		    // feasible - no action
@@ -710,7 +652,6 @@ MibSBranchStrategyStrong::createCandBranchObjects(int numPassesLeft, double ub)
     delete [] saveSolution;
     delete [] saveLower;
     delete [] saveUpper;
-    delete [] fixedVar;
     delete [] candidate;
     for (i = 0; i < maxStrongLen; ++i) {
         if (candStrongs[i].bObject) {

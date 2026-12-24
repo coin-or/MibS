@@ -144,12 +144,18 @@ specifies which variables and constraints are associated with the each level
 [here](https://coin-or.github.io/MibS/input.html)).
 Then call `mibs` like this: 
 ``` 
-<build_or_install_dir>/bin/mibs -Alps_instance file.mps -MibS_auxiliaryInfoFile aux_file.txt 
+<build_or_install_dir>/bin/mibs -Alps_instance file.mps -MibS_auxiliaryInfoFile file.aux 
 ``` 
+Specifying the path to the auxiliry file is unnecessary provided it has the same root name as the MPS file and is in the same location. 
+
 It is also possible to
-specify additional settings in a parameter file with, e.g., 
+specify additional settings either on the command line or in a parameter file with, e.g.,  
 ```
-<build_or_install_dir>/bin/mibs -param <build_or_install_dir>/MibS/src/mibs.par 
+<build_or_install_dir>/bin/mibs -Alps_instance file.mps -MibS_branchStrategy 1
+```
+or
+```
+<build_or_install_dir>/bin/mibs -param <build_or_install_dir>/MibS/examples/mibs.par 
 ``` 
 MibS has many parameters. See the
 example parameter file `mibs.par` and the header file `MibParams.hpp` for
@@ -178,7 +184,7 @@ linear optimization problems. To solve these problems, there are two ways:
     random variables also should be specified by setting the values of
     corresponding parameters (MibS currently supports only the discrete
     uniform distribution). For a sample parameter file, see
-    [src/mibsStochastic.par.in].
+    [examples/mibsStochastic.par.in].
 
 
 ## Project Links
@@ -186,7 +192,8 @@ linear optimization problems. To solve these problems, there are two ways:
  * [Additional documentation](https://coin-or.github.io/MibS)
  * [Code of Conduct](https://www.coin-or.org/code-of-conduct/)
  * [COIN-OR Web Site](http://www.coin-or.org/)
- * [Discussion forum](https://github.com/coin-or/MibS/discussions)
+ * [COIN-OR general discussion forum](https://github.com/orgs/coin-or/discussions)
+ * [MibS Discussion forum](https://github.com/coin-or/MibS/discussions)
  * [Report a bug](https://github.com/coin-or/MibS/issues/new)
 
 ## ACKNOWLEDGEMENT

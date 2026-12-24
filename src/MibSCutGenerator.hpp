@@ -6,7 +6,7 @@
 /*          Ted Ralphs, Lehigh University                                    */
 /*          Sahar Tahernajad, Lehigh University                              */
 /*                                                                           */
-/* Copyright (C) 2007-2019 Lehigh University, Scott DeNegre, and Ted Ralphs. */
+/* Copyright (C) 2007-2023 Lehigh University, Scott DeNegre, and Ted Ralphs. */
 /* All Rights Reserved.                                                      */
 /*                                                                           */
 /* This software is licensed under the Eclipse Public License. Please see    */
@@ -19,6 +19,88 @@
 #include "MibSConfig.hpp"
 #include "MibSModel.hpp"
 
+#include <algorithm>
+#include <vector>
+
+//#############################################################################
+
+/** The rays of the cone of the optimal basis of the LP relaxation that
+    intersection cuts are computed from, one for each variable treated as
+    nonbasic. The only nonzero entries of a ray are those of the basic
+    structural variables and that of the variable the ray belongs to, so the
+    rays are stored compactly. Dense arrays over all structural variables
+    would need (number of rays) x (number of structural variables) doubles,
+    which is far too much for problems with many variables. */
+
+class MibSRays {
+
+ private:
+
+   /** Number of structural variables (the dimension of a ray) */
+   int numStruct_;
+
+   /** Indices of the basic structural variables */
+   std::vector<int> support_;
+
+   /** Entries of the rays for the basic structural variables: entry k of
+       ray i, for variable support_[k], is values_[i * support_.size() + k] */
+   std::vector<double> values_;
+
+   /** The structural variable each ray belongs to (-1 if it belongs to a
+       slack variable) and its entry in the ray */
+   std::vector<int> ownIndex_;
+   std::vector<double> ownValue_;
+
+ public:
+
+   MibSRays(int numStruct, int numRays, int numSupport, const int *support):
+      numStruct_(numStruct),
+      support_(support, support + numSupport),
+      values_(static_cast<size_t>(numRays) * numSupport, 0.0),
+      ownIndex_(numRays, -1),
+      ownValue_(numRays, 0.0) {}
+
+   int getNumStruct() const { return numStruct_; }
+
+   int getNumSupport() const { return static_cast<int>(support_.size()); }
+
+   /** Indices of the basic structural variables */
+   const int *getSupport() const {
+      return support_.empty() ? NULL : &support_[0];
+   }
+
+   /** Entries of ray i for the variables getSupport() */
+   double *getSupportValues(int i) {
+      return values_.empty() ? NULL : &values_[i * support_.size()];
+   }
+   const double *getSupportValues(int i) const {
+      return values_.empty() ? NULL : &values_[i * support_.size()];
+   }
+
+   /** The structural variable ray i belongs to, or -1 */
+   int getOwnIndex(int i) const { return ownIndex_[i]; }
+
+   /** The entry of ray i for getOwnIndex(i) */
+   double getOwnValue(int i) const { return ownValue_[i]; }
+
+   void setOwn(int i, int index, double value) {
+      ownIndex_[i] = index;
+      ownValue_[i] = value;
+   }
+
+   /** Write ray i into ray, a dense array of size getNumStruct() */
+   void toDense(int i, double *ray) const {
+      std::fill(ray, ray + numStruct_, 0.0);
+      const double *values = getSupportValues(i);
+      for (size_t k = 0; k < support_.size(); k++){
+	 ray[support_[k]] = values[k];
+      }
+      if (ownIndex_[i] >= 0){
+	 ray[ownIndex_[i]] = ownValue_[i];
+      }
+   }
+};
+
 //#############################################################################
 
 class MIBSLIB_EXPORT MibSCutGenerator : public BlisConGenerator {
@@ -30,9 +112,9 @@ class MIBSLIB_EXPORT MibSCutGenerator : public BlisConGenerator {
    int auxCount_;
    int maximalCutCount_;
    int numCalledBoundCut_;
-   bool isBigMIncObjSet_;
-   double bigMIncObj_;
-   OsiSolverInterface * watermelonICSolver_;
+   bool isBigMBendBinSet_;
+   double bigMBendBin_;
+   OsiSolverInterface * ImprovingDirectionICSolver_;
    std::vector<int> leafNodeCutTmpHist_; 
     
  public:
@@ -71,7 +153,7 @@ class MIBSLIB_EXPORT MibSCutGenerator : public BlisConGenerator {
    /** Add no-good cuts for binary upper-level variables **/
    int noGoodCut(BcpsConstraintPool &conPool);
 
-   int generalNoGoodCut(BcpsConstraintPool &conPool);
+   int generalizedNoGoodCut(BcpsConstraintPool &conPool);
 
    /** Add Benders-type cuts for interdiction problems **/
    int bendersInterdictionOneCut(BcpsConstraintPool &conPool,
@@ -86,22 +168,25 @@ class MIBSLIB_EXPORT MibSCutGenerator : public BlisConGenerator {
     int intersectionCuts(BcpsConstraintPool &conPool,
 			 double *optLowerSolution, MibSIntersectionCutType ICType);
     /** Helper function for IC*/
-    void findLowerLevelSol(double *uselessIneqs, double *lowerLevelSol, const double *sol,
-			   bool &isTimeLimReached);
+    bool findLowerLevelSolImprovingSolutionIC(double *uselessIneqs,
+                                              double *lowerLevelSol,
+                                              const double *sol);
 
     /** Helper function for IC*/
-    bool getAlphaIC(double** extRay, double *uselessIneqs, double* lowerSolution, int numStruct,
+    bool getAlphaIC(const MibSRays &extRay, double *uselessIneqs, double* lowerSolution, int numStruct,
 		    int numNonBasic, const double* lpSol, std::vector<double> &alphaVec);
 
     /** Helper function for IC*/
     double solveModelIC(double *uselessIneqs, double *ray, double *rhs, int numNonBasic);
 
-    /** Helper function for watermelon IC **/
-    void findLowerLevelSolWatermelonIC(double *uselessIneqs, double *lowerLevelSol,
-				       double* lpSol, bool &isTimeLimReached);
+    /** Helper function for ImprovingDirectionIC **/
+    bool findLowerLevelSolImprovingDirectionIC(double *uselessIneqs,
+                                               double *lowerLevelSol,
+                                               double* lpSol);
 
-    /** Helper function for watermelon IC*/
-    bool getAlphaWatermelonIC(double** extRay, double *uselessIneqs, double* lowerSolution,
+    /** Helper function for ImprovingDirectionIC*/
+    bool getAlphaImprovingDirectionIC(const MibSRays &extRay, double *uselessIneqs,
+                                      double* lowerSolution,
 			      int numStruct, int numNonBasic, double* lpSol,
 			      std::vector<double> &alphaVec);
 
@@ -116,7 +201,7 @@ class MIBSLIB_EXPORT MibSCutGenerator : public BlisConGenerator {
 					 bool &isTimeLimReached); 
 
     /** Helper function for hypercube IC*/
-    void getAlphaHypercubeIC(double** extRay, int numStruct, int numNonBasic,
+    void getAlphaHypercubeIC(const MibSRays &extRay, int numStruct, int numNonBasic,
 			     std::vector<double> &alphaVec);
 
     /** Helper function for Tender IC*/
@@ -124,7 +209,7 @@ class MIBSLIB_EXPORT MibSCutGenerator : public BlisConGenerator {
 			      double optLowerObj);
 
     /** Helper function for Tender IC*/
-    void getAlphaTenderIC(double** extRay, int numNonBasic,
+    void getAlphaTenderIC(const MibSRays &extRay, int numNonBasic,
 			  std::vector<double> &alphaVec);
 		     
    /** Add bound cuts for general problems **/
@@ -161,23 +246,22 @@ class MIBSLIB_EXPORT MibSCutGenerator : public BlisConGenerator {
    void solveMips(OsiSolverInterface * mipSolver);
   
    /** Add disjunctive cuts for binary upper-level variables **/
-   int incObjCut(BcpsConstraintPool &conPool);
+   int bendersBinaryCut(BcpsConstraintPool &conPool);
 
    /** Add disjunctive cuts for binary upper-level variables (current sol)**/
-   int incObjCutCurrent(BcpsConstraintPool &conPool);
+   int bendersBinaryCutCurrent(BcpsConstraintPool &conPool);
 
    /** Add disjunctive cuts for binary upper-level variables (maximal sol) **/
-   int incObjCutMaximal(BcpsConstraintPool &conPool);
+   int bendersBinaryCutMaximal(BcpsConstraintPool &conPool);
 
-   int generalWeakIncObjCutCurrent(BcpsConstraintPool &conPool);
-
-   double findBigMIncObjCut();
+   /** Solve the big M problem for Benders binary cut **/
+   bool findBigMBendersBinaryCut(double &bigM);
 
    /** Add disjunctive cuts for binary upper-level variables (current sol)**/
-   int weakIncObjCutCurrent(BcpsConstraintPool &conPool);
+   int weakBendersBinaryCutCurrent(BcpsConstraintPool &conPool);
 
    /** Add disjunctive cuts for binary upper-level variables (maximal sol) **/
-   int weakIncObjCutMaximal(BcpsConstraintPool &conPool);
+   int weakBendersBinaryCutMaximal(BcpsConstraintPool &conPool);
 
    /** Use the cut generator LP to find the deepest L and P cut **/
    double * findDeepestLandPCut_ValFunc();

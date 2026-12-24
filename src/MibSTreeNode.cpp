@@ -6,7 +6,7 @@
 /*          Ted Ralphs, Lehigh University                                    */
 /*          Sahar Tahernajad, Lehigh University                              */
 /*                                                                           */
-/* Copyright (C) 2007-2019 Lehigh University, Scott DeNegre, and Ted Ralphs. */
+/* Copyright (C) 2007-2023 Lehigh University, Scott DeNegre, and Ted Ralphs. */
 /* All Rights Reserved.                                                      */
 /*                                                                           */
 /* This software is licensed under the Eclipse Public License. Please see    */
@@ -110,13 +110,16 @@ MibSTreeNode::process(bool isRoot, bool rampUp)
     BlisLpStatus lpStatus = BlisLpStatusUnknown;
     int j, k = -1;
     int numCols, numRows, numCoreCols, numCoreRows;
-    int numStartRows, origNumStartRows;
+    int numStartRows;
+#ifdef BLIS_DEBUG
+    int origNumStartRows;
+#endif
     int maxNumCons, tempNumCons = 0;
 
     int numIntInfs = 0;
     int numObjInfs = 0;
 
-    int voilatedNumCons = 0;
+    int violatedNumCons = 0;
     int origNumOldCons = 0;
     int currNumOldCons = 0;
     int newNumCons = 0;
@@ -125,9 +128,6 @@ MibSTreeNode::process(bool isRoot, bool rampUp)
     int numAppliedCons = 0;
     int cutStrategy;
     
-    // Only autmatic stategy has depth limit.
-    int maxConstraintDepth = 20;
-
     int numPassesLeft = 0;      
     int bStatus = -1;
  
@@ -146,9 +146,10 @@ MibSTreeNode::process(bool isRoot, bool rampUp)
     bool foundSolution = false;
     bool genConsHere = false;
     bool shareCon = false;
-    bool shareVar = false;
 
+#if REMOVE_SLACK
     CoinWarmStartBasis::Status rowStatus;
+#endif
     BlisConstraint *aCon = NULL;
     BcpsObject **newConstraints = NULL;
 
@@ -173,7 +174,11 @@ MibSTreeNode::process(bool isRoot, bool rampUp)
     BlisParams * BlisPar = model->BlisPar();
 
     int maxPass = BlisPar->entry(BlisParams::cutPass);
+    int maxConstraintDepth = mibsModel->MibSPar_->entry(MibSParams::maxCutDepth);
+
     double tailOffTol = BlisPar->entry(BlisParams::tailOff);
+
+    double timeLimit = model->AlpsPar()->entry(AlpsParams::timeLimit);
 
     MibSBranchingStrategy branchPar = static_cast<MibSBranchingStrategy>
 	(mibsModel->MibSPar_->entry(MibSParams::branchStrategy));
@@ -189,7 +194,6 @@ MibSTreeNode::process(bool isRoot, bool rampUp)
     }
     
     shareCon = BlisPar->entry(BlisParams::shareConstraints);
-    shareVar = BlisPar->entry(BlisParams::shareVariables);    
 
     cutoff = model->getCutoff();
 
@@ -244,7 +248,7 @@ MibSTreeNode::process(bool isRoot, bool rampUp)
 
     assert(cutStrategy != BlisCutStrategyNotSet);
     
-    if (cutStrategy == BlisCutStrategyNone) {
+    if (cutStrategy == BlisCutStrategyNone || depth_ > maxConstraintDepth) {
 	genConsHere = false;
     }
     else if (cutStrategy == BlisCutStrategyRoot) {
@@ -290,7 +294,9 @@ MibSTreeNode::process(bool isRoot, bool rampUp)
     //------------------------------------------------------
 
     numStartRows = model->solver()->getNumRows();
+#ifdef BLIS_DEBUG
     origNumStartRows = numStartRows;
+#endif
 
     origNumOldCons = numStartRows - numCoreRows;
     currNumOldCons = origNumOldCons;
@@ -385,16 +391,30 @@ MibSTreeNode::process(bool isRoot, bool rampUp)
 
 	  //if((bS->useBilevelBranching_ == false) &&
 	  // (bS->LPSolStatus_ != MibSLPSolStatusFeasible)){
-	  if((((branchPar == MibSBranchingStrategyLinking) && (bS->isLinkVarsFixed_)) ||
-	      (branchPar == MibSBranchingStrategyFractional)) && (bS->isIntegral_)){
-	      tailOffTol = -1000;
-	  }
-	  else{
+          if ((depth_ == 0 || 
+               (branchPar == MibSBranchingStrategyLinking &&
+                bS->isLinkVarsFixed_) ||
+               branchPar != MibSBranchingStrategyLinking)
+              && bS->isIntegral_){
+	      tailOffTol = -1;
+	  } else{
 	      tailOffTol = BlisPar->entry(BlisParams::tailOff);
+	  }
+
+	  // The time limit is otherwise checked only when a subproblem is
+	  // solved, and a pass can generate cuts without solving any
+	  // (hypercube cuts for a linking solution already in the pool).
+	  if ((!ipSol) && !mibsModel->isTimeLimitReached() &&
+	      knowledgeBroker_->subTreeTimer().getTime() >= timeLimit){
+	      mibsModel->setTimeLimitReached();
 	  }
 
 	  if((!ipSol) && (bS->shouldPrune_)){
 	      setStatus(AlpsNodeStatusFathomed);
+	      goto TERM_PROCESS;
+	  }else if((!ipSol) && (mibsModel->isTimeLimitReached())){
+	      // YX: mark node as partially processed
+	      setStatus(AlpsNodeStatusEvaluated);
 	      goto TERM_PROCESS;
 	  }
 	      
@@ -408,6 +428,7 @@ MibSTreeNode::process(bool isRoot, bool rampUp)
 		goto TERM_PROCESS;
             }
             else {
+                cutoff = model->getCutoff();
                 if (quality_ > cutoff) {
                     setStatus(AlpsNodeStatusFathomed);
                     goto TERM_PROCESS;
@@ -420,7 +441,9 @@ MibSTreeNode::process(bool isRoot, bool rampUp)
                 //------------------------------------------
 
                 if (model->boundingPass_ > 1) {
-                    improvement = quality_ - preObjValue;
+                   improvement = fabs(quality_) > 1 ?
+                      fabs((quality_ - preObjValue)/quality_) :
+                      quality_ - preObjValue;
                     if (improvement > tailOffTol) {
                         // NOTE: still need remove slacks, although
                         //       tailoff.
@@ -672,10 +695,6 @@ MibSTreeNode::process(bool isRoot, bool rampUp)
             goto TERM_BRANCH;
             break;
         default:
-#ifdef BLIS_DEBUG
-            std::cout << "PROCESS: unknown status "  <<  status << std::endl;
-            assert(0);
-#endif
             break;
         }
 
@@ -753,11 +772,12 @@ MibSTreeNode::process(bool isRoot, bool rampUp)
             tempNumCons = newConPool.getNumConstraints();
 	    getViolatedConstraints(model, currLpSolution, 
 				   *(model->constraintPoolReceive()));
-	    voilatedNumCons = newConPool.getNumConstraints() - tempNumCons;
+	    violatedNumCons = newConPool.getNumConstraints() - tempNumCons;
 	    
 	    // Generate constraints (only if no violated).
-	    if ((voilatedNumCons == 0) && (bS->LPSolStatus_ ==
-					   MibSLPSolStatusInfeasible)) {
+	    if (violatedNumCons == 0
+                //&& bS->LPSolStatus_ == MibSLPSolStatusInfeasible
+                ) {
 		lpStatus = static_cast<BlisLpStatus> 
 		    (generateConstraints(model, newConPool));
 
@@ -765,9 +785,12 @@ MibSTreeNode::process(bool isRoot, bool rampUp)
 		    setStatus(AlpsNodeStatusFathomed);
 		    quality_ = -ALPS_OBJ_MAX;
 		    goto TERM_PROCESS;
+		}else if(mibsModel->isTimeLimitReached()){
+		    // YX: mark node as partially processed
+		    setStatus(AlpsNodeStatusEvaluated);
+		    goto TERM_PROCESS;
 		}
 		    
-            
 		if (lpStatus != BlisLpStatusOptimal) {
 		    setStatus(AlpsNodeStatusFathomed);
 		    quality_ = -ALPS_OBJ_MAX; // Remove it as soon as possilbe
@@ -811,7 +834,7 @@ MibSTreeNode::process(bool isRoot, bool rampUp)
                     }
 
 		    // Make a copy to send pool if share
-		    if (shareCon && (voilatedNumCons == 0)) {
+		    if (shareCon && (violatedNumCons == 0)) {
 			if (aCon->getValidRegion() == BcpsValidGlobal) {
 			    model->constraintPoolSend()->
 				addConstraint(new BlisConstraint(*aCon));
