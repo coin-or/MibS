@@ -51,7 +51,7 @@
 #include "SymConfig.h"
 #include "OsiSymSolverInterface.hpp"
 #endif
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
 #include "cplex.h"
 #include "OsiCpxSolverInterface.hpp"
 #endif
@@ -2948,7 +2948,7 @@ MibSModel::setupSAA(const CoinPackedMatrix& matrix,
 			}
 #endif
 		    }else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
 			evalLSolver->setHintParam(OsiDoReducePrint);
 			evalLSolver->messageHandler()->setLogLevel(0);
 			CPXENVptr cpxEnv =
@@ -3012,7 +3012,7 @@ MibSModel::setupSAA(const CoinPackedMatrix& matrix,
 			    }
 #endif
 			}else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
 			    evalBestSolver->setHintParam(OsiDoReducePrint);
 			    evalBestSolver->messageHandler()->setLogLevel(0);
 			    CPXENVptr cpxEnv =
@@ -3147,7 +3147,7 @@ MibSModel::setupSAA(const CoinPackedMatrix& matrix,
 		}
 #endif
 	    }else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
 		evalLSolverNew->setHintParam(OsiDoReducePrint);
 		evalLSolverNew->messageHandler()->setLogLevel(0);
 		CPXENVptr cpxEnv =
@@ -3209,7 +3209,7 @@ MibSModel::setupSAA(const CoinPackedMatrix& matrix,
 		    }
 #endif
 		}else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
 		    evalBestSolverNew->setHintParam(OsiDoReducePrint);
 		    evalBestSolverNew->messageHandler()->setLogLevel(0);
 		    CPXENVptr cpxEnv =
@@ -5618,7 +5618,7 @@ MibSModel::createFeasCheckSolver()
 			"createFeasCheckSolver", "MibSModel");
 #endif
     }else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
 	return new OsiCpxSolverInterface();
 #else
 	throw CoinError("CPLEX chosen as solver, but it has not been enabled",
