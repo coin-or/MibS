@@ -1011,6 +1011,9 @@ MibSCutGenerator::findLowerLevelSolImprovingSolutionIC(double *uselessIneqs,
             sym_set_int_param(env, "tighten_root_bounds", FALSE);
             sym_set_int_param(env, "max_sp_size", 100);
             sym_set_int_param(env, "do_reduced_cost_fixing", FALSE);
+            // The same cut length limit at the root as elsewhere: SYMPHONY's
+            // longer root limit (max_cut_length_root) slows MibS subproblems down
+            sym_set_int_param(env, "max_cut_length_root", 0);
 	    if (whichCutsLL == 0){
 		sym_set_int_param(env, "generate_cgl_cuts", FALSE);
 	    }else{
@@ -1442,6 +1445,9 @@ MibSCutGenerator::findLowerLevelSolImprovingDirectionIC(double *uselessIneqs, do
 		sym_set_int_param(env, "tighten_root_bounds", FALSE);
 		sym_set_int_param(env, "max_sp_size", 100);
 		sym_set_int_param(env, "do_reduced_cost_fixing", FALSE);
+		// The same cut length limit at the root as elsewhere: SYMPHONY's
+		// longer root limit (max_cut_length_root) slows MibS subproblems down
+		sym_set_int_param(env, "max_cut_length_root", 0);
 		if (whichCutsLL == 0){
 		    sym_set_int_param(env, "generate_cgl_cuts", FALSE);
 		}else{
@@ -1784,6 +1790,9 @@ MibSCutGenerator::storeBestSolHypercubeIC(const double* lpSol,
 	    sym_set_int_param(env, "tighten_root_bounds", FALSE);
 	    sym_set_int_param(env, "max_sp_size", 100);
 	    sym_set_int_param(env, "do_reduced_cost_fixing", FALSE);
+	    // The same cut length limit at the root as elsewhere: SYMPHONY's
+	    // longer root limit (max_cut_length_root) slows MibS subproblems down
+	    sym_set_int_param(env, "max_cut_length_root", 0);
 	    if (whichCutsLL == 0){
 		sym_set_int_param(env, "generate_cgl_cuts", FALSE);
 	    }else{
@@ -2071,6 +2080,9 @@ MibSCutGenerator::storeBestSolHypercubeICParallel(const double* lpSol,
 	    sym_set_int_param(env, "tighten_root_bounds", FALSE);
 	    sym_set_int_param(env, "max_sp_size", 100);
 	    sym_set_int_param(env, "do_reduced_cost_fixing", FALSE);
+	    // The same cut length limit at the root as elsewhere: SYMPHONY's
+	    // longer root limit (max_cut_length_root) slows MibS subproblems down
+	    sym_set_int_param(env, "max_cut_length_root", 0);
 	    if (whichCutsLL == 0){
 	      sym_set_int_param(env, "generate_cgl_cuts", FALSE);
 	    }else{
@@ -2434,6 +2446,8 @@ MibSCutGenerator::storeBestSolTenderIC(const double* lpSol, double optLowerObj)
 
     dynamic_cast<OsiSymSolverInterface *>
 	(nSolver)->setSymParam("max_active_nodes", 1);
+	dynamic_cast<OsiSymSolverInterface *>
+	(nSolver)->setSymParam("max_cut_length_root", 0);
 #endif
     nSolver2->branchAndBound();
 
@@ -3498,6 +3512,9 @@ MibSCutGenerator::solveMips(OsiSolverInterface * mipSolver)
 	sym_set_int_param(env, "tighten_root_bounds", FALSE);
 	sym_set_int_param(env, "max_sp_size", 100);
 	sym_set_int_param(env, "do_reduced_cost_fixing", FALSE);
+	// The same cut length limit at the root as elsewhere: SYMPHONY's
+	// longer root limit (max_cut_length_root) slows MibS subproblems down
+	sym_set_int_param(env, "max_cut_length_root", 0);
 	if (whichCutsLL == 0){
 	  sym_set_int_param(env, "generate_cgl_cuts", FALSE);
 	}else{
@@ -4063,6 +4080,8 @@ MibSCutGenerator::findDeepestLandPCut_ValFunc()
   
   dynamic_cast<OsiSymSolverInterface *> 
      (cglpSolver)->setSymParam("max_active_nodes", 1);
+  dynamic_cast<OsiSymSolverInterface *>
+     (cglpSolver)->setSymParam("max_cut_length_root", 0);
 #endif
   cglpSolver->initialSolve();
   
@@ -4530,6 +4549,8 @@ MibSCutGenerator::findDeepestLandPCut_IncObj(double * upperSol,
   
   dynamic_cast<OsiSymSolverInterface *> 
      (cglpSolver)->setSymParam("max_active_nodes", 1);
+  dynamic_cast<OsiSymSolverInterface *>
+     (cglpSolver)->setSymParam("max_cut_length_root", 0);
 #endif
 
   cglpSolver->initialSolve();
@@ -5024,6 +5045,8 @@ MibSCutGenerator::findDeepestLandPCut1()
   
   dynamic_cast<OsiSymSolverInterface *> 
      (cglpSolver)->setSymParam("max_active_nodes", 1);
+  dynamic_cast<OsiSymSolverInterface *>
+     (cglpSolver)->setSymParam("max_cut_length_root", 0);
 #endif
 
   cglpSolver->initialSolve();
@@ -5310,6 +5333,9 @@ MibSCutGenerator::findBigMBendersBinaryCut(double &bigM)
 	    sym_set_int_param(env, "tighten_root_bounds", FALSE);
 	    sym_set_int_param(env, "max_sp_size", 100);
 	    sym_set_int_param(env, "do_reduced_cost_fixing", FALSE);
+	    // The same cut length limit at the root as elsewhere: SYMPHONY's
+	    // longer root limit (max_cut_length_root) slows MibS subproblems down
+	    sym_set_int_param(env, "max_cut_length_root", 0);
 	    if (whichCutsLL == 0){
 		sym_set_int_param(env, "generate_cgl_cuts", FALSE);
 	    }else{
@@ -5401,6 +5427,8 @@ MibSCutGenerator::weakBendersBinaryCutCurrent(BcpsConstraintPool &conPool)
   
   dynamic_cast<OsiSymSolverInterface *> 
      (lSolver)->setSymParam("max_active_nodes", 1);
+  dynamic_cast<OsiSymSolverInterface *>
+     (lSolver)->setSymParam("max_cut_length_root", 0);
 #endif
 
   if(0)
@@ -5503,6 +5531,8 @@ MibSCutGenerator::weakBendersBinaryCutMaximal(BcpsConstraintPool &conPool)
   
   dynamic_cast<OsiSymSolverInterface *> 
      (lSolver)->setSymParam("max_active_nodes", 1);
+  dynamic_cast<OsiSymSolverInterface *>
+     (lSolver)->setSymParam("max_cut_length_root", 0);
 #endif
   
   //lSolver->setObjSense(lSolver->getObjSense());
@@ -5542,6 +5572,8 @@ MibSCutGenerator::weakBendersBinaryCutMaximal(BcpsConstraintPool &conPool)
     
     dynamic_cast<OsiSymSolverInterface *> 
        (lSolver)->setSymParam("max_active_nodes", 1);
+    dynamic_cast<OsiSymSolverInterface *>
+       (lSolver)->setSymParam("max_cut_length_root", 0);
 #endif
 
     lSolver->branchAndBound();
@@ -5676,6 +5708,8 @@ MibSCutGenerator::bendersBinaryCutMaximal(BcpsConstraintPool &conPool)
     
     dynamic_cast<OsiSymSolverInterface *> 
        (lSolver)->setSymParam("max_active_nodes", 1);
+    dynamic_cast<OsiSymSolverInterface *>
+       (lSolver)->setSymParam("max_cut_length_root", 0);
 #endif
 
     lSolver->branchAndBound();
@@ -5776,6 +5810,8 @@ MibSCutGenerator::findMaximalUpperSol(OsiSolverInterface * si)
   
   dynamic_cast<OsiSymSolverInterface *> 
      (maxSolver)->setSymParam("max_active_nodes", 1);
+  dynamic_cast<OsiSymSolverInterface *>
+     (maxSolver)->setSymParam("max_cut_length_root", 0);
 #endif
     
   maxSolver->branchAndBound();
