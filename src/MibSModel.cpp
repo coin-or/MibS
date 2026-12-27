@@ -4120,6 +4120,27 @@ MibSModel::adjustParameters()
           MibSPar()->setEntry(MibSParams::useImprovingSolutionIC, PARAM_OFF);
        }
     }
+
+    // The improving direction oracle decides bilevel feasibility without
+    // solving the second-level problem. The other intersection cuts rely on
+    // that solution: with the oracle, they can cut off the optimal solution
+    // or accept a solution that is not bilevel feasible.
+    if (MibSPar_->entry(MibSParams::useImprovingDirectionOracle) != PARAM_OFF){
+       if (MibSPar_->entry(MibSParams::useImprovingSolutionIC) == PARAM_ON ||
+           MibSPar_->entry(MibSParams::useHypercubeIC) == PARAM_ON ||
+           MibSPar_->entry(MibSParams::useTenderIC) == PARAM_ON ||
+           MibSPar_->entry(MibSParams::useHybridIC) == PARAM_ON){
+          std::cout << "The improving direction oracle can be used only with "
+                    << "the improving direction IC among the intersection "
+                    << "cuts. The other intersection cuts are turned off.";
+          std::cout << std::endl;
+       }
+       MibSPar()->setEntry(MibSParams::useImprovingSolutionIC, PARAM_OFF);
+       MibSPar()->setEntry(MibSParams::useHypercubeIC, PARAM_OFF);
+       MibSPar()->setEntry(MibSParams::useTenderIC, PARAM_OFF);
+       MibSPar()->setEntry(MibSParams::useHybridIC, PARAM_OFF);
+    }
+
     if (MibSPar_->entry(MibSParams::useImprovingSolutionIC) == PARAM_ON){
        switch (MibSPar_->entry(MibSParams::ISICGenStrategy)) {
         case MibSISICGenStrategyNotSet:
