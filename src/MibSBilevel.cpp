@@ -28,7 +28,7 @@
 #include "SymConfig.h"
 #include "OsiSymSolverInterface.hpp"
 #endif
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
 #include "cplex.h"
 #include "OsiCpxSolverInterface.hpp"
 #endif
@@ -534,7 +534,7 @@ MibSBilevel::checkBilevelFeasibility(bool isRoot)
 		}
 #endif
 	    }else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
 		lSolver->setHintParam(OsiDoReducePrint);
 	        lSolver->messageHandler()->setLogLevel(0);
 		CPXENVptr cpxEnv =
@@ -590,7 +590,7 @@ MibSBilevel::checkBilevelFeasibility(bool isRoot)
 #endif
 	    }
 	    else if(feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
 		lpStat = CPXgetstat(dynamic_cast<OsiCpxSolverInterface*>
 				    (lSolver)->getEnvironmentPtr(),
 				    dynamic_cast<OsiCpxSolverInterface*>
@@ -894,7 +894,7 @@ MibSBilevel::checkBilevelFeasibility(bool isRoot)
 		    }
 #endif
 		}else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
 		    UBSolver->setHintParam(OsiDoReducePrint);
 		    UBSolver->messageHandler()->setLogLevel(0);
 		    CPXENVptr cpxEnv =
@@ -924,7 +924,7 @@ MibSBilevel::checkBilevelFeasibility(bool isRoot)
 #endif
 		}
 		else if(feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
 		    lpStat = CPXgetstat(dynamic_cast<OsiCpxSolverInterface*>
 					(UBSolver)->getEnvironmentPtr(),
 					dynamic_cast<OsiCpxSolverInterface*>
@@ -1177,7 +1177,7 @@ MibSBilevel::checkBilevelFeasibilityParallel(bool isRoot)
 	}
 #endif
       }else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
 	lSolverVec[i]->setHintParam(OsiDoReducePrint);
 	lSolverVec[i]->messageHandler()->setLogLevel(0);
 	CPXENVptr cpxEnv =
@@ -1216,7 +1216,7 @@ MibSBilevel::checkBilevelFeasibilityParallel(bool isRoot)
 #endif
       }
       else if(feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
 	lpStat = CPXgetstat(dynamic_cast<OsiCpxSolverInterface*>
 			    (lSolverVec[i])->getEnvironmentPtr(),
 			    dynamic_cast<OsiCpxSolverInterface*>
@@ -1508,7 +1508,7 @@ MibSBilevel::checkBilevelFeasibilityParallel(bool isRoot)
 	    }
 #endif
 	  }else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
 	    UBSolverVec[i]->setHintParam(OsiDoReducePrint);
 	    UBSolverVec[i]->messageHandler()->setLogLevel(0);
 	    CPXENVptr cpxEnv =
@@ -1546,7 +1546,7 @@ MibSBilevel::checkBilevelFeasibilityParallel(bool isRoot)
 #endif
 	  }
 	  else if(feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
 	    lpStat = CPXgetstat(dynamic_cast<OsiCpxSolverInterface*>
 				(UBSolverVec[i])->getEnvironmentPtr(),
 				dynamic_cast<OsiCpxSolverInterface *>

@@ -1,12 +1,15 @@
-prefix=@prefix@
+@COIN_RELOCATABLE_FALSE@prefix=@prefix@
+@COIN_RELOCATABLE_TRUE@prefix=${pcfiledir}/../..
 exec_prefix=@exec_prefix@
 libdir=@libdir@
-includedir=@includedir@/coin
+includedir=@includedir@/coin-or
 
-Name: MibS
+Name: @PACKAGE_NAME@
 Description: Mixed Integer Bilevel Solver
-URL: https://github.com/tkralphs/MibS
+URL: @PACKAGE_URL@
 Version: @PACKAGE_VERSION@
-Libs: -L${libdir} -lMibs @MIBSLIB_PCLIBS@
 Cflags: -I${includedir}
-Requires: @MIBSLIB_PCREQUIRES@
+@COIN_STATIC_BUILD_FALSE@Libs: -L${libdir} -lMibs
+@COIN_STATIC_BUILD_FALSE@Requires.private: @MIBSLIB_PCFILES@
+@COIN_STATIC_BUILD_TRUE@Libs: -L${libdir} -lMibs @MIBSLIB_LFLAGS_NOPC@
+@COIN_STATIC_BUILD_TRUE@Requires: @MIBSLIB_PCFILES@

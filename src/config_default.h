@@ -44,8 +44,8 @@
 /* Define to 1 if CoinUtils is available. */
 #define MIBS_HAS_COINUTILS 1
 
-/* Define to 1 if Cplex is available. */
-/* #undef MIBS_HAS_CPLEX */
+/* Define to 1 if OsiCpx is available. */
+/* #undef MIBS_HAS_OSICPX */
 
 /* Define to 1 if Osi is available. */
 #define MIBS_HAS_OSI 1

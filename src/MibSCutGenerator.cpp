@@ -32,7 +32,7 @@
 #include "symphony.h"
 #endif
 
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
 #include "cplex.h"
 #include "OsiCpxSolverInterface.hpp"
 #endif
@@ -1033,7 +1033,7 @@ MibSCutGenerator::findLowerLevelSolImprovingSolutionIC(double *uselessIneqs,
 	    }
 #endif
 	}else if(feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
 	    nSolver->setHintParam(OsiDoReducePrint);
 	    nSolver->messageHandler()->setLogLevel(0);
 	    CPXENVptr cpxEnv =
@@ -1470,7 +1470,7 @@ MibSCutGenerator::findLowerLevelSolImprovingDirectionIC(double *uselessIneqs, do
 #endif
 
     }else if(feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
 	nSolver->setHintParam(OsiDoReducePrint);
 	nSolver->messageHandler()->setLogLevel(0);
 	        CPXENVptr cpxEnv =
@@ -1812,7 +1812,7 @@ MibSCutGenerator::storeBestSolHypercubeIC(const double* lpSol,
 	    }
 #endif
 	}else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
 	    UBSolver->setHintParam(OsiDoReducePrint);
 	    UBSolver->messageHandler()->setLogLevel(0);
 	    CPXENVptr cpxEnv =
@@ -1843,7 +1843,7 @@ MibSCutGenerator::storeBestSolHypercubeIC(const double* lpSol,
 #endif
 	}
 	else if(feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
 	    lpStat = CPXgetstat(dynamic_cast<OsiCpxSolverInterface*>
 				(UBSolver)->getEnvironmentPtr(),
 				dynamic_cast<OsiCpxSolverInterface*>
@@ -2102,7 +2102,7 @@ MibSCutGenerator::storeBestSolHypercubeICParallel(const double* lpSol,
 	    }
 #endif
       }else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
 	UBSolverVec[i]->setHintParam(OsiDoReducePrint);
 	UBSolverVec[i]->messageHandler()->setLogLevel(0);
 	    CPXENVptr cpxEnv =
@@ -2139,7 +2139,7 @@ MibSCutGenerator::storeBestSolHypercubeICParallel(const double* lpSol,
 #endif
     }
     else if(feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
       lpStat = CPXgetstat(dynamic_cast<OsiCpxSolverInterface*>
 			  (UBSolverVec[i])->getEnvironmentPtr(),
 			  dynamic_cast<OsiCpxSolverInterface*>
@@ -3534,7 +3534,7 @@ MibSCutGenerator::solveMips(OsiSolverInterface * mipSolver)
 	}
 #endif
   }else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
     mipSolver->setHintParam(OsiDoReducePrint);
     mipSolver->messageHandler()->setLogLevel(0);
         CPXENVptr cpxEnv =
@@ -5355,7 +5355,7 @@ MibSCutGenerator::findBigMBendersBinaryCut(double &bigM)
 	    }
 #endif
     }else if (feasCheckSolver == "CPLEX"){
-#ifdef MIBS_HAS_CPLEX
+#ifdef MIBS_HAS_OSICPX
 	nSolver->setHintParam(OsiDoReducePrint);
 	nSolver->messageHandler()->setLogLevel(0);
 	    CPXENVptr cpxEnv =
