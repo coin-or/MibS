@@ -507,6 +507,9 @@ MibSBilevel::checkBilevelFeasibility(bool isRoot)
 	        sym_set_int_param(env, "tighten_root_bounds", FALSE);
 	        sym_set_int_param(env, "max_sp_size", 100);
 	        sym_set_int_param(env, "do_reduced_cost_fixing", FALSE);
+	        // The same cut length limit at the root as elsewhere: SYMPHONY's
+	        // longer root limit (max_cut_length_root) slows MibS subproblems down
+	        sym_set_int_param(env, "max_cut_length_root", 0);
 		// SYMPHONY cannot warm start after a change of the right-hand
 		// side when cuts were generated, and the right-hand side of the
 		// lower-level problem changes with every upper-level solution.
@@ -869,6 +872,9 @@ MibSBilevel::checkBilevelFeasibility(bool isRoot)
 		    sym_set_int_param(env, "tighten_root_bounds", FALSE);
 		    sym_set_int_param(env, "max_sp_size", 100);
 		    sym_set_int_param(env, "do_reduced_cost_fixing", FALSE);
+		    // The same cut length limit at the root as elsewhere: SYMPHONY's
+		    // longer root limit (max_cut_length_root) slows MibS subproblems down
+		    sym_set_int_param(env, "max_cut_length_root", 0);
 		    if (whichCutsLL == 0){
 			sym_set_int_param(env, "generate_cgl_cuts", FALSE);
 		    }else{
@@ -1149,6 +1155,9 @@ MibSBilevel::checkBilevelFeasibilityParallel(bool isRoot)
 	sym_set_int_param(env, "tighten_root_bounds", FALSE);
 	sym_set_int_param(env, "max_sp_size", 100);
 	sym_set_int_param(env, "do_reduced_cost_fixing", FALSE);
+	// The same cut length limit at the root as elsewhere: SYMPHONY's
+	// longer root limit (max_cut_length_root) slows MibS subproblems down
+	sym_set_int_param(env, "max_cut_length_root", 0);
 	if (whichCutsLL == 0){
 	  sym_set_int_param(env, "generate_cgl_cuts", FALSE);
 	}else{
@@ -1477,6 +1486,9 @@ MibSBilevel::checkBilevelFeasibilityParallel(bool isRoot)
 	    sym_set_int_param(env, "tighten_root_bounds", FALSE);
 	    sym_set_int_param(env, "max_sp_size", 100);
 	    sym_set_int_param(env, "do_reduced_cost_fixing", FALSE);
+	    // The same cut length limit at the root as elsewhere: SYMPHONY's
+	    // longer root limit (max_cut_length_root) slows MibS subproblems down
+	    sym_set_int_param(env, "max_cut_length_root", 0);
 	    if (whichCutsLL == 0){
 	      sym_set_int_param(env, "generate_cgl_cuts", FALSE);
 	    }else{

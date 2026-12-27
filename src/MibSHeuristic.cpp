@@ -242,6 +242,9 @@ MibSHeuristic::lowerObjHeuristic()
 	sym_set_int_param(env, "tighten_root_bounds", FALSE);
 	sym_set_int_param(env, "max_sp_size", 100);
 	sym_set_int_param(env, "do_reduced_cost_fixing", FALSE);
+	// The same cut length limit at the root as elsewhere: SYMPHONY's
+	// longer root limit (max_cut_length_root) slows MibS subproblems down
+	sym_set_int_param(env, "max_cut_length_root", 0);
 	if (whichCutsLL == 0){
 	  sym_set_int_param(env, "generate_cgl_cuts", FALSE);
 	}else{
@@ -359,6 +362,9 @@ MibSHeuristic::lowerObjHeuristic()
         sym_set_int_param(env, "tighten_root_bounds", FALSE);
         sym_set_int_param(env, "max_sp_size", 100);
         sym_set_int_param(env, "do_reduced_cost_fixing", FALSE);
+        // The same cut length limit at the root as elsewhere: SYMPHONY's
+        // longer root limit (max_cut_length_root) slows MibS subproblems down
+        sym_set_int_param(env, "max_cut_length_root", 0);
 	if (whichCutsLL == 0){
 	  sym_set_int_param(env, "generate_cgl_cuts", FALSE);
 	}else{
@@ -594,6 +600,9 @@ MibSHeuristic::objCutHeuristic()
       sym_set_int_param(env, "tighten_root_bounds", FALSE);
       sym_set_int_param(env, "max_sp_size", 100);
       sym_set_int_param(env, "do_reduced_cost_fixing", FALSE);
+      // The same cut length limit at the root as elsewhere: SYMPHONY's
+      // longer root limit (max_cut_length_root) slows MibS subproblems down
+      sym_set_int_param(env, "max_cut_length_root", 0);
       if (whichCutsLL == 0){
 	sym_set_int_param(env, "generate_cgl_cuts", FALSE);
       }else{
@@ -708,6 +717,9 @@ MibSHeuristic::objCutHeuristic()
 	sym_set_int_param(env, "tighten_root_bounds", FALSE);
 	sym_set_int_param(env, "max_sp_size", 100);
 	sym_set_int_param(env, "do_reduced_cost_fixing", FALSE);
+	// The same cut length limit at the root as elsewhere: SYMPHONY's
+	// longer root limit (max_cut_length_root) slows MibS subproblems down
+	sym_set_int_param(env, "max_cut_length_root", 0);
 	if (whichCutsLL == 0){
 	  sym_set_int_param(env, "generate_cgl_cuts", FALSE);
 	}else{
@@ -825,6 +837,9 @@ MibSHeuristic::objCutHeuristic()
 	sym_set_int_param(env, "tighten_root_bounds", FALSE);
 	sym_set_int_param(env, "max_sp_size", 100);
 	sym_set_int_param(env, "do_reduced_cost_fixing", FALSE);
+	// The same cut length limit at the root as elsewhere: SYMPHONY's
+	// longer root limit (max_cut_length_root) slows MibS subproblems down
+	sym_set_int_param(env, "max_cut_length_root", 0);
 	if (whichCutsLL == 0){
 	  sym_set_int_param(env, "generate_cgl_cuts", FALSE);
 	}else{
@@ -1411,6 +1426,8 @@ MibSHeuristic::checkLowerFeasibility(OsiSolverInterface * si,
   
   dynamic_cast<OsiSymSolverInterface *> 
      (lSolver)->setSymParam("max_active_nodes", 1);
+  dynamic_cast<OsiSymSolverInterface *>
+     (lSolver)->setSymParam("max_cut_length_root", 0);
 #endif
 
   lSolver->branchAndBound();
@@ -1536,6 +1553,9 @@ MibSHeuristic::getBilevelSolution(const double * sol, double origLower,
       sym_set_int_param(env, "tighten_root_bounds", FALSE);
       sym_set_int_param(env, "max_sp_size", 100);
       sym_set_int_param(env, "do_reduced_cost_fixing", FALSE);
+      // The same cut length limit at the root as elsewhere: SYMPHONY's
+      // longer root limit (max_cut_length_root) slows MibS subproblems down
+      sym_set_int_param(env, "max_cut_length_root", 0);
       if (whichCutsLL == 0){
 	sym_set_int_param(env, "generate_cgl_cuts", FALSE);
       }else{
@@ -1690,6 +1710,8 @@ MibSHeuristic::getBilevelSolution1(const double * sol)
   
   dynamic_cast<OsiSymSolverInterface *> 
      (lSolver)->setSymParam("max_active_nodes", 1);
+  dynamic_cast<OsiSymSolverInterface *>
+     (lSolver)->setSymParam("max_cut_length_root", 0);
 #endif
 
   lSolver->branchAndBound();
@@ -1812,6 +1834,9 @@ MibSHeuristic::solveSubproblem(double beta, bool &foundSolution)
 	sym_set_int_param(env, "tighten_root_bounds", FALSE);
 	sym_set_int_param(env, "max_sp_size", 100);
 	sym_set_int_param(env, "do_reduced_cost_fixing", FALSE);
+	// The same cut length limit at the root as elsewhere: SYMPHONY's
+	// longer root limit (max_cut_length_root) slows MibS subproblems down
+	sym_set_int_param(env, "max_cut_length_root", 0);
 	if (whichCutsLL == 0){
 	  sym_set_int_param(env, "generate_cgl_cuts", FALSE);
 	}else{
