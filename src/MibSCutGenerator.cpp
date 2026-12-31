@@ -1414,6 +1414,8 @@ MibSCutGenerator::findLowerLevelSolImprovingDirectionIC(double *uselessIneqs, do
 	CoinPackedMatrix * newMatrix = new CoinPackedMatrix(false, 0, 0);
 	newMatrix->setDimensions(0, newNumCols);
 	CoinPackedMatrix *matrixG2 = localModel_->getG2Matrix();
+	// Otherwise, the matrix is copied for every row that is added
+	newMatrix->reserve(newNumRows, 2 * matrixG2->getNumElements() + lRows + 5 * lCols);
 	double *newRowLb = new double[newNumRows];
 	double *newRowUb = new double[newNumRows];
 	CoinZeroN(newRowLb, newNumRows);
