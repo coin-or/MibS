@@ -50,8 +50,6 @@
 
 #include <chrono>
 #include <cstdint>
-#include <queue>
-#include <stack>
 using namespace std;
 using namespace chrono;
 
@@ -73,7 +71,6 @@ MibSCutGenerator::MibSCutGenerator(MibSModel *mibs)
   
   // feb223
   G2ColOrd_ = 0; 
-  ordlColIndices_ = 0;
   if (localModel_->MibSPar_->entry(MibSParams::maxFeasImprovingDirections) > 0)
     feasImprDirs_.reserve(localModel_->MibSPar_->entry(MibSParams::maxFeasImprovingDirections));
 
@@ -85,8 +82,6 @@ MibSCutGenerator::~MibSCutGenerator()
     if(ImprovingDirectionICSolver_) delete ImprovingDirectionICSolver_;
     
     // feb223
-    if (ordlColIndices_) delete[] ordlColIndices_;
-
     if (G2ColOrd_) delete G2ColOrd_;
 
 }
@@ -6923,6 +6918,238 @@ MibSCutGenerator::getLowerMatrices(bool getLowerConstCoefMatrix,
 
 }
 
+//#############################################################################
+/** The direction w in sparse form, with the lower-level rows and bounds that
+    define its bilevel free set. G2w is the product of G2 and w **/
+static IMPROVING_DIRECTION
+makeImprovingDirection(const double *w, const double *G2w, int lRows, int lCols)
+{
+  const double zerotol(1e-5);
+  IMPROVING_DIRECTION dir;
+
+  for (int i = 0; i < lCols; i++){
+    if (fabs(w[i]) > zerotol){
+      dir.idx.push_back(i);
+      dir.vals.push_back(w[i]);
+    }
+  }
+  for (int i = 0; i < lRows; i++){
+    if (G2w[i] > zerotol){
+      dir.uselessIneqsIdx.push_back(i);
+      dir.uselessIneqsVals.push_back(G2w[i]);
+    }
+  }
+  for (size_t i = 0; i < dir.idx.size(); i++){
+    // Upper bounds first, then lower bounds
+    dir.uselessIneqsIdx.push_back(dir.idx[i] + lRows +
+                                  (dir.vals[i] > 0 ? 0 : lCols));
+    dir.uselessIneqsVals.push_back(fabs(dir.vals[i]));
+  }
+  for (size_t i = 0; i < dir.uselessIneqsVals.size(); i++){
+    dir.quality += dir.uselessIneqsVals[i];
+  }
+  dir.numIneqs = dir.uselessIneqsVals.size();
+
+  return dir;
+}
+
+//#############################################################################
+/** Local search for improving feasible directions w. It builds w from unit
+    steps +-e_j, and takes only steps that help: if a constraint is violated,
+    one of the remaining steps must reduce its left-hand side, and if w is
+    feasible but not improving, one must reduce the objective. A step is
+    forbidden once its branch has been explored. So every improving feasible
+    direction with at most k unit steps is found exactly once, unless the
+    search stops at maxDirs directions or at the time limit. **/
+class MibSLocalSearch {
+
+ private:
+
+   /** A step: variable and direction (+1 or -1) **/
+   typedef std::pair<int, int> Step;
+
+   const CoinPackedMatrix &G2_;
+   const CoinPackedMatrix &G2ColOrd_;
+   /** Lower-level objective, in minimization form **/
+   std::vector<double> cost_;
+   const double *wLb_;
+   const double *wUb_;
+   const double *rhs_;
+   size_t maxDirs_;
+   MibSModel *model_;
+   std::vector<IMPROVING_DIRECTION> &dirs_;
+
+   std::vector<double> w_;
+   std::vector<double> G2w_;
+   double objVal_;
+   /** Violated constraints, and the position of each one in that list or -1 **/
+   std::vector<int> violated_;
+   std::vector<int> violatedPos_;
+   std::vector<char> isForbidden_;
+   /** Steps that the bounds allow from w = 0, and their lowest cost **/
+   std::vector<Step> steps_;
+   double minStepCost_;
+   bool shouldStop_;
+   bool isTimeLimReached_;
+   int numCalls_;
+
+   static const double zerotol_;
+
+   int stepId(const Step &s) const { return 2 * s.first + (s.second < 0); }
+
+   double stepCost(const Step &s) const { return s.second * cost_[s.first]; }
+
+   /** Whether s is within the bounds, not forbidden, and does not undo a
+       step already in w **/
+   bool isAllowed(const Step &s) const {
+      const double value = w_[s.first];
+      return value * s.second > -zerotol_ && !isForbidden_[stepId(s)] &&
+         (s.second > 0 ? value + 1 - wUb_[s.first] < zerotol_
+                       : value - 1 - wLb_[s.first] > -zerotol_);
+   }
+
+   /** Update the list of violated constraints for row i **/
+   void checkRow(int i){
+      const bool isViolated = G2w_[i] - rhs_[i] > zerotol_;
+      if (isViolated && violatedPos_[i] < 0){
+         violatedPos_[i] = violated_.size();
+         violated_.push_back(i);
+      } else if (!isViolated && violatedPos_[i] >= 0){
+         const int last = violated_.back();
+         violated_[violatedPos_[i]] = last;
+         violatedPos_[last] = violatedPos_[i];
+         violated_.pop_back();
+         violatedPos_[i] = -1;
+      }
+   }
+
+   /** Add sign * s to w **/
+   void move(const Step &s, int sign){
+      const int dir = sign * s.second;
+      const int *indices = G2ColOrd_.getIndices();
+      const double *elements = G2ColOrd_.getElements();
+      for (CoinBigIndex j = G2ColOrd_.getVectorFirst(s.first);
+           j < G2ColOrd_.getVectorLast(s.first); ++j){
+         G2w_[indices[j]] += dir * elements[j];
+         checkRow(indices[j]);
+      }
+      w_[s.first] += dir;
+      objVal_ += dir * cost_[s.first];
+   }
+
+   /** The violated constraint with the fewest nonzeros among the first few **/
+   int chooseViolated() const {
+      const size_t maxLook(4);
+      int row = violated_[0];
+      for (size_t i = 1; i < violated_.size() && i < maxLook; i++){
+         if (G2_.getVectorSize(violated_[i]) < G2_.getVectorSize(row)){
+            row = violated_[i];
+         }
+      }
+      return row;
+   }
+
+   /** The steps to try from w when k steps are left **/
+   std::vector<Step> candidateSteps(int k) const {
+      std::vector<Step> cands;
+      if (violated_.empty()){
+         const bool isImproving = objVal_ < -zerotol_;
+         for (size_t i = 0; i < steps_.size(); i++){
+            if (isAllowed(steps_[i]) &&
+                (isImproving || stepCost(steps_[i]) < -zerotol_)){
+               cands.push_back(steps_[i]);
+            }
+         }
+         return cands;
+      }
+      const int row = chooseViolated();
+      const double excess = G2w_[row] - rhs_[row] - zerotol_;
+      double maxDecrease(0.0);
+      for (CoinBigIndex j = G2_.getVectorFirst(row);
+           j < G2_.getVectorLast(row); ++j){
+         const double coeff = G2_.getElements()[j];
+         const Step s(G2_.getIndices()[j], coeff > 0 ? -1 : 1);
+         if (!isAllowed(s)) continue;
+         // The last step must make the row feasible and leave w improving
+         if (k == 1 && (fabs(coeff) < excess ||
+                        objVal_ + stepCost(s) >= -zerotol_)) continue;
+         cands.push_back(s);
+         maxDecrease = CoinMax(maxDecrease, fabs(coeff));
+      }
+      if (k * maxDecrease < excess) cands.clear();
+      return cands;
+   }
+
+   void search(int k){
+      // With a large k the search can take very long
+      if ((++numCalls_ & 255) == 0 &&
+          model_->getKnowledgeBroker()->subTreeTimer().getTime() >
+          model_->AlpsPar()->entry(AlpsParams::timeLimit)){
+         shouldStop_ = isTimeLimReached_ = true;
+         return;
+      }
+      if (violated_.empty() && objVal_ < -zerotol_){
+         dirs_.push_back(makeImprovingDirection(&w_[0], &G2w_[0], G2w_.size(),
+                                                w_.size()));
+         if (dirs_.size() >= maxDirs_){
+            shouldStop_ = true;
+            return;
+         }
+      }
+      if (k == 0 || objVal_ + k * minStepCost_ >= -zerotol_) return;
+
+      const std::vector<Step> cands = candidateSteps(k);
+      size_t numTried(0);
+      for (; numTried < cands.size() && !shouldStop_; numTried++){
+         move(cands[numTried], 1);
+         search(k - 1);
+         move(cands[numTried], -1);
+         isForbidden_[stepId(cands[numTried])] = 1;
+      }
+      for (size_t i = 0; i < numTried; i++){
+         isForbidden_[stepId(cands[i])] = 0;
+      }
+   }
+
+ public:
+
+   MibSLocalSearch(MibSModel *model, const CoinPackedMatrix &G2ColOrd,
+                    const double *wLb, const double *wUb, const double *rhs,
+                    size_t maxDirs, std::vector<IMPROVING_DIRECTION> &dirs):
+      G2_(*model->getG2Matrix()), G2ColOrd_(G2ColOrd),
+      cost_(model->getLowerDim()), wLb_(wLb), wUb_(wUb), rhs_(rhs),
+      maxDirs_(maxDirs), model_(model), dirs_(dirs),
+      w_(model->getLowerDim(), 0.0), G2w_(model->getLowerRowNum(), 0.0),
+      objVal_(0.0), violatedPos_(model->getLowerRowNum(), -1),
+      isForbidden_(2 * model->getLowerDim(), 0), minStepCost_(0.0),
+      shouldStop_(false), isTimeLimReached_(false), numCalls_(0)
+   {
+      assert(!G2_.isColOrdered());
+      for (size_t j = 0; j < w_.size(); j++){
+         cost_[j] = model->getLowerObjSense() * model->getLowerObjCoeffs()[j];
+         for (int dir = 1; dir >= -1; dir -= 2){
+            const Step s(j, dir);
+            if (isAllowed(s)){
+               steps_.push_back(s);
+               minStepCost_ = CoinMin(minStepCost_, stepCost(s));
+            }
+         }
+      }
+      for (size_t i = 0; i < G2w_.size(); i++){
+         checkRow(i);
+      }
+   }
+
+   /** Search the directions with at most k unit steps and add them to dirs.
+       Return whether the time limit was reached **/
+   bool run(int k){
+      search(k);
+      return isTimeLimReached_;
+   }
+};
+
+const double MibSLocalSearch::zerotol_ = 1e-5;
+
 void printDirection(IMPROVING_DIRECTION w){
   std::cout << "-------------------\n";
   for (int i = 0; i < w.idx.size(); i++){
@@ -6932,273 +7159,7 @@ void printDirection(IMPROVING_DIRECTION w){
   std::cout << "uselessIneqs: " << w.numIneqs << ", qual: " << w.quality << "\n";
 }
 
-void MibSCutGenerator::generateNeighbors(int k, double *wLb, double *wUb, double *rhs){
-  
-  struct Frame {
-      int k;              // how many element we can still move
-      int currColIdx;     // position in ordlColIndices_
-      int var;            // var this frame is working on
-      int j;              // index of the directions
-      bool shouldGoUp;    // should we increase var?
-      bool shouldGoDown;  // should we decrease var?
-      bool shouldGoZero;  // should we keep var at 0?
-      bool canGoUp;       
-      bool canGoDown;
-      bool isFeasible;
-      char step;          // Step to simulate recursion
-
-      Frame(int _k, int _currColIdx,
-            bool _shouldGoUp,
-            bool _shouldGoDown,
-            bool _shouldGoZero)
-          : k(_k), 
-            currColIdx(_currColIdx),
-            shouldGoUp(_shouldGoUp),
-            shouldGoDown(_shouldGoDown),
-            shouldGoZero(_shouldGoZero),
-            canGoUp(false),
-            canGoDown(false),
-            isFeasible(true),
-            j(0),
-            step('I')
-            {}
-  };
-  IMPROVING_DIRECTION imprDir;
-  imprDir.idx.reserve(k);
-  imprDir.vals.reserve(k);
-  imprDir.uselessIneqsIdx.reserve(k);
-  imprDir.uselessIneqsVals.reserve(k);
-  imprDir.quality = 0;
-  imprDir.numIneqs = 0;
-  imprDir.objVal = 0;
-
-  int lRows(localModel_->getLowerRowNum());
-  int lCols(localModel_->getLowerDim());
-  double *lObjCoeff(localModel_->getLowerObjCoeffs());
-  double lObjSense(localModel_->getLowerObjSense());
-  const double* elem = G2ColOrd_->getElements();
-  const int* indices = G2ColOrd_->getIndices();
-  CoinBigIndex last;
-
-  int i(0), var(0);
-  bool keepOn(true);
-  bool shouldHaltThisFrame(false);
-  double zerotol(1e-5);
-  double dir, quality(0), objVal(0);
-
-  int maxFeasIDs = localModel_->MibSPar_->entry(MibSParams::maxFeasImprovingDirections);
-  double *G2w = new double[lRows];
-  double *w   = new double[lCols];
-
-  CoinZeroN(G2w, lRows);
-  CoinZeroN(w, lCols);
-
-  if (!ordlColIndices_){
-    ordlColIndices_ = new int[lCols];
-    double *normG2cols = new double[lCols];
-    CoinZeroN(normG2cols, lCols);
-    for (int i = 0; i < lCols; i++){
-      ordlColIndices_[i] = i;
-    }
-
-    const double* elem = G2ColOrd_->getElements();
-
-    for (int i = 0; i < lCols; i++){
-      CoinBigIndex last = G2ColOrd_->getVectorLast(i);
-      for (CoinBigIndex j = G2ColOrd_->getVectorFirst(i); j < last; ++j){
-        normG2cols[i] += elem[j];
-      }
-    }
-
-    // ORDER BASED ON OBJCOEFF
-    // std::sort(ordlColIndices_, ordlColIndices_ + lCols, 
-    //           [&lObjCoeff, lObjSense](size_t i1, size_t i2) 
-    //           {return lObjSense * lObjCoeff[i1] < lObjSense * lObjCoeff[i2];});
-
-    // ORDER BASED ON NORM OF G2 COLS
-    std::sort(ordlColIndices_, ordlColIndices_ + lCols, 
-              [&normG2cols](size_t i1, size_t i2) 
-              {return normG2cols[i1] < normG2cols[i2];}); 
-    delete[] normG2cols;
-  }
-
-  // for (int i = 0; i < lCols; i++){
-  //   ordlColIndices_[i] = i;
-  // }
-
-  if (allOrdDirs_.empty()){
-    allOrdDirs_.resize(localModel_->getLowerDim(), std::vector<double>(2));
-    for (i = 0; i < lCols; i++){
-      var = ordlColIndices_[i];
-      // Which is the preferred direction?
-      if (lObjSense * lObjCoeff[var] >= -zerotol){
-        allOrdDirs_[var][0] = -1;
-        allOrdDirs_[var][1] = 1;
-      } else {
-        allOrdDirs_[var][0] = 1;
-        allOrdDirs_[var][1] = -1;
-      }
-    }
-  }
-
-  std::stack<Frame, std::deque<Frame>> queue;
-  // Initialize the stack
-  queue.emplace(k, 0, true, true, true);
-
-  while (keepOn && !queue.empty()) {
-
-    // Access the top
-    Frame &frame = queue.top();
-
-    shouldHaltThisFrame = false;
-
-    switch (frame.step) {
-        case 'I': // Initialize this Frame
-            frame.var = ordlColIndices_[frame.currColIdx];
-            frame.canGoUp = (frame.shouldGoUp && (w[frame.var] + 1 - wUb[frame.var] < zerotol)) ? true : false;
-            frame.canGoDown = (frame.shouldGoDown && (w[frame.var] - 1 - wLb[frame.var] > -zerotol)) ? true : false;
-            frame.step = 'D';
-
-        case 'D': // Moving along one direction
-            last = G2ColOrd_->getVectorLast(frame.var);
-            dir = allOrdDirs_[frame.var][frame.j];
-            if ((dir > 0 && frame.canGoUp) || (dir < 0 && frame.canGoDown)){
-              
-              // Add w_i * G2_i to G2w
-              for (CoinBigIndex j = G2ColOrd_->getVectorFirst(frame.var); j < last; ++j){
-                G2w[indices[j]] += dir * elem[j];
-              }
-
-              // Is this feasible? 
-              // Reset the flag first: each direction of this variable
-              // must be judged on its own
-              frame.isFeasible = true;
-              for (i = 0; i < lRows; i++){
-                if (G2w[i] - rhs[i] > zerotol){
-                  frame.isFeasible = false;
-                  break;
-                }
-              }
-
-              // We can increase/decrease w_i of +/-1
-              w[frame.var] += dir;
-              objVal += dir * lObjSense * lObjCoeff[frame.var];
-              
-              // for (i = 0; i < lCols; i++){
-              //   std::cout << w[i] << " ";
-              // }
-              // std::cout << std::endl;
-              // std::cout << "";
-              if (frame.isFeasible && objVal < -zerotol) {
-                // w is feasible and improving
-
-                // Fill the improving dir
-                imprDir.idx.clear();
-                imprDir.vals.clear();
-                imprDir.uselessIneqsIdx.clear();
-                imprDir.uselessIneqsVals.clear();
-                imprDir.quality = 0;
-                imprDir.numIneqs = 0;
-                
-                for (i = 0; i < lCols; i++){
-                  if (fabs(w[i]) > zerotol){
-                    imprDir.idx.push_back(i);
-                    imprDir.vals.push_back(w[i]);
-                  }
-                }
-
-                for (i = 0; i < lRows; i++){
-                  if (G2w[i] > zerotol) {
-                    imprDir.uselessIneqsIdx.push_back(i);
-                    imprDir.uselessIneqsVals.push_back(G2w[i]);
-                  } 
-                }
-
-                for (i = 0; i < imprDir.vals.size(); i++){
-                  if (imprDir.vals[i] > zerotol) {
-                    imprDir.uselessIneqsIdx.push_back(imprDir.idx[i] + lRows);
-                    imprDir.uselessIneqsVals.push_back(imprDir.vals[i]);
-                  }
-                  else {
-                    imprDir.uselessIneqsIdx.push_back(imprDir.idx[i] + lCols + lRows);
-                    imprDir.uselessIneqsVals.push_back(-imprDir.vals[i]);
-                  }
-                }
-                
-                // Add in the list of feasible and improving directions
-                if (feasImprDirs_.size() < maxFeasIDs) {
-                  quality = 0;
-                  for (i = 0; i < imprDir.uselessIneqsVals.size(); i++){
-                    quality += imprDir.uselessIneqsVals[i];
-                  }
-                  imprDir.quality = quality;
-                  imprDir.numIneqs = imprDir.uselessIneqsVals.size();
-                  // printDirection(imprDir);
-                  feasImprDirs_.push_back(imprDir);
-                  keepOn = true;  
-                } else {
-                  keepOn = false;
-                }
-              }
-            } 
-            else {
-              break; 
-            }
-        case 'N': // Go to next variable
-            if (frame.k - 1 > 0 && frame.currColIdx + 1 < lCols){
-              queue.emplace(frame.k - 1, frame.currColIdx + 1, true, true, true);
-              frame.step = 'T';
-              shouldHaltThisFrame = true;
-              break;
-            }
-        case 'T': // Keep increasing/decreasing this variable
-            if (frame.k - 1 > 0 && 
-               (frame.shouldGoUp && (w[frame.var] + 1 - wUb[frame.var] < zerotol) ||
-                frame.shouldGoDown && (w[frame.var] - 1 - wLb[frame.var] > -zerotol))){
-              dir = allOrdDirs_[frame.var][frame.j];
-              queue.emplace(frame.k - 1, frame.currColIdx, 
-                            (dir > 0 ? true : false),
-                            (dir < 0 ? true : false), 
-                            false);
-              frame.step = 'R';
-              shouldHaltThisFrame = true;
-              break;
-            } 
-            
-        case 'R': // Reset G2w and w for next iteration
-            last = G2ColOrd_->getVectorLast(frame.var);
-            dir = allOrdDirs_[frame.var][frame.j];
-            for (CoinBigIndex j = G2ColOrd_->getVectorFirst(frame.var); j < last; ++j){
-              G2w[indices[j]] -= dir * elem[j];
-            }
-            
-            w[frame.var] -= dir;
-            objVal -= dir * lObjSense * lObjCoeff[frame.var];
-    }
-
-    if (shouldHaltThisFrame) continue;
-    
-    // We finished to process one direction, go to next for this var
-    frame.j += 1;
-    frame.step = 'D';
-    if (frame.j > 1){
-      // frame refers to the top of the stack, which pop() destroys
-      const int frameK = frame.k;
-      const int nextColIdx = frame.currColIdx + 1;
-      const bool shouldGoZero = frame.shouldGoZero;
-      queue.pop(); // No more directions to try, remove from stack
-      if (shouldGoZero && (nextColIdx < lCols)){
-        // Recurse with w[var] = 0
-        queue.emplace(frameK, nextColIdx, true, true, true);
-      }
-    }
-  }
-
-  delete[] G2w;
-  delete[] w;
-}  
-
-
+//#############################################################################
 bool MibSCutGenerator::findImprovingDirectionLocalSearch(
                         double *uselessIneqs,
                         double *improvingDir,
@@ -7296,29 +7257,18 @@ bool MibSCutGenerator::findImprovingDirectionLocalSearch(
     llSol[i] = lpSol[idx];
   }
 
-  int k(1), max_k(localModel_->MibSPar_->entry(
-            MibSParams::maxNeighborhoodSize));
-  bool keepOn(true);
-
-  // If the currColLb/Ub are too "large" then
-  // the enumeration can take long to terminate
-  // This is a quick fix
-  for(i = 0; i < lCols; i++){
-    currColLb[i] = CoinMax(currColLb[i], -3.0);
-    currColUb[i] = CoinMin(currColUb[i], 3.0);
-  }
+  const int k(localModel_->MibSPar_->entry(MibSParams::maxNeighborhoodSize));
 
   double startTime(localModel_->broker_->subTreeTimer().getTime());
-  
-  k = max_k;
-  // while(!foundSolution && k <= max_k){
-    // Call to k-neighbors iterative
-    generateNeighbors(k, currColLb, currColUb, rhs);
 
-    foundSolution = (feasImprDirs_.size() > 0);
-    // k++;
-  // }
-  
+  MibSLocalSearch localSearch(localModel_, *G2ColOrd_, currColLb, currColUb,
+                              rhs, maxFeasIDs, feasImprDirs_);
+  isTimeLimReached = localSearch.run(k);
+  foundSolution = (feasImprDirs_.size() > 0);
+  if (isTimeLimReached){
+    localModel_->setTimeLimitReached();
+  }
+
   double endTime(localModel_->broker_->subTreeTimer().getTime());
 
   double elapsedTime = endTime - startTime;
@@ -7399,7 +7349,7 @@ bool MibSCutGenerator::findImprovingDirectionLocalSearch(
 
   startTime = localModel_->broker_->subTreeTimer().getTime();
 
-  if (!foundSolution && 
+  if (!foundSolution && !isTimeLimReached &&
       (((branchPar == MibSBranchingStrategyLinking) && 
         (localModel_->bS_->isLinkVarsFixed_)) ||
       ((branchPar == MibSBranchingStrategyFractional))) && 

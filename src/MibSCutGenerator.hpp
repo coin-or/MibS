@@ -122,10 +122,6 @@ class MibSCutGenerator : public BlisConGenerator {
   CoinPackedMatrix *G2ColOrd_;
   /** Collection of feasible improving direction found during LocalSearch **/
   std::vector<IMPROVING_DIRECTION> feasImprDirs_;
-  /** Collection of directions {-1, 1} ordered based on LL obj coeff **/
-  std::vector<std::vector<double>> allOrdDirs_;
-  /** Order of LL variables indices to pick during LocalSearch **/
-  int    *ordlColIndices_;        
     
  public:
    
@@ -137,9 +133,6 @@ class MibSCutGenerator : public BlisConGenerator {
 
    /****************************************************************/
    //  feb223
-   /** Helper function for enumerating ImprovingDirections **/
-   void generateNeighbors(int k, double *wLb, double *wUb, double *rhs);
-
    /** Helper function for ImprovingDirectionIC **/
    bool findImprovingDirectionLocalSearch(double *uselessIneqs, double *improvingDir,
                                 double *lpSol, bool &isTimeLimReached);
