@@ -226,6 +226,16 @@ class MibSCutGenerator : public BlisConGenerator {
                                   std::vector<double> &alpha,
                                   std::vector<std::vector<double> > &rowTimesRays);
 
+    /** Collect in feasImprDirs_ the directions of the pool
+        (seenImprovingDirections) that are feasible at lpSol. Return whether
+        there is one. If not, a direction may still exist **/
+    bool findImprovingDirectionInPool(double *uselessIneqs, double *improvingDir,
+                                      const double *lpSol);
+
+    /** Raise the score of the direction that gave a cut, adding it to the pool
+        if it is new, and lower all others **/
+    void updateImprovingDirectionPool(const double *improvingDir);
+
     /** Helper function for hypercube IC*/
     void storeBestSolHypercubeIC(const double* lpSol, double optLowerObj,
                                  bool &isTimeLimReached);

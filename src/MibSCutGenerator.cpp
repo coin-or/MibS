@@ -636,7 +636,13 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
     double startTime, endTime;
     // The directions found at the previous point
     feasImprDirs_.clear();
-    if (improvingDirectionType == MibSImprovingDirectionTypeOptSol) {
+    const bool usePool(localModel_->MibSPar_->entry
+                       (MibSParams::useImprovingDirectionPool) == PARAM_ON);
+    if (usePool) {
+      foundSolution = findImprovingDirectionInPool(uselessIneqs, lowerLevelSol, lpSol);
+    }
+    if (!foundSolution &&
+        improvingDirectionType == MibSImprovingDirectionTypeOptSol) {
 
       startTime = localModel_->broker_->subTreeTimer().getTime();
 
@@ -661,7 +667,8 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
         localModel_->cutStats.MILPSuccess++;
       }
     } else 
-    if (improvingDirectionType == MibSImprovingDirectionTypeLocalSearch){
+    if (!foundSolution &&
+        improvingDirectionType == MibSImprovingDirectionTypeLocalSearch){
         // std::cout << "Depth: " << depth << " ";
 
         if ((localSearchLb < 0 && localSearchUb < 0) ||
@@ -700,6 +707,9 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
 		intersectionFound = chooseImprovingDirection(extRay, isBasic, uselessIneqs, lowerLevelSol,
 							     numStruct, numNonBasic, lpSol, alpha,
 							     rowTimesRays);
+		if (usePool && intersectionFound) {
+		    updateImprovingDirectionPool(lowerLevelSol);
+		}
 
           localModel_->cutStats.intersectionSuccess += intersectionFound;
 
@@ -1641,37 +1651,6 @@ MibSCutGenerator::findLowerLevelSolImprovingDirectionIC(double *uselessIneqs, do
       if(!solErr){
         CoinDisjointCopyN(optSol + lCols, numContCols, uselessIneqs);
         foundSolution = true;
-      }
-
-      int useImprovingDirectionPool = localModel_->MibSPar_->entry(
-                MibSParams::useImprovingDirectionPool);
-      
-      if (useImprovingDirectionPool && foundSolution){
-        int maxIDSize = localModel_->MibSPar_->entry(
-                MibSParams::maxImprovingDirectionPoolSize);
-        if (localModel_->seenImprovingDirections.size() < 
-            maxIDSize){
-          double zerotol(1e-7);
-          IMPROVING_DIRECTION w;
-          for (i = 0; i < lCols; i++){
-            if (fabs(lowerLevelSol[i]) > zerotol){
-              w.idx.push_back(i);
-              w.vals.push_back(lowerLevelSol[i]);
-            }
-          }
-
-          for (i = 0; i < numContCols; i++){
-            if (uselessIneqs[i] > zerotol){
-              w.uselessIneqsIdx.push_back(i);
-              w.uselessIneqsVals.push_back(uselessIneqs[i]);
-              w.quality += uselessIneqs[i];
-            }
-          }
-          w.numIneqs = w.uselessIneqsVals.size();
-
-          localModel_->seenImprovingDirections.push_back(w);
-
-        }
       }
     }
     else if (nSolver->isProvenPrimalInfeasible()){
@@ -7047,6 +7026,108 @@ MibSCutGenerator::chooseImprovingDirection(const MibSRays &extRay,
 }
 
 //#############################################################################
+bool
+MibSCutGenerator::findImprovingDirectionInPool(double *uselessIneqs,
+                                               double *improvingDir,
+                                               const double *lpSol)
+{
+  const std::vector<IMPROVING_DIRECTION> &pool = localModel_->seenImprovingDirections;
+  if (pool.empty()) return false;
+
+  const double startTime(localModel_->broker_->subTreeTimer().getTime());
+  const double etol(localModel_->etol_);
+  const double infinity(localModel_->solver()->getInfinity());
+  const int lCols(localModel_->getLowerDim());
+  const int lRows(localModel_->getLowerRowNum());
+  const int *lColInd(localModel_->getLowerColInd());
+  const int *lRowInd(localModel_->getLowerRowInd());
+
+  /** Slacks of the lower-level rows, upper bounds, and lower bounds **/
+  std::vector<double> slack(lRows + 2 * lCols);
+  localModel_->getLowerConstCoefMatrix()->times(lpSol, &slack[0]);
+  for (int i = 0; i < lRows; i++){
+    // Rows of type 'G' are stored with the opposite sign
+    const int row = lRowInd[i];
+    slack[i] = (localModel_->getOrigRowSense()[row] == 'G' ?
+                -1 * localModel_->getOrigRowLb()[row] :
+                localModel_->getOrigRowUb()[row]) - slack[i];
+  }
+  for (int i = 0; i < lCols; i++){
+    const int col = lColInd[i];
+    const double upper = localModel_->getOrigColUb()[col];
+    slack[lRows + i] = (upper > infinity / 10) ? infinity : upper - lpSol[col];
+    slack[lRows + lCols + i] = lpSol[col] - localModel_->getOrigColLb()[col];
+  }
+
+  /** Directions that are feasible here **/
+  // The LP solution satisfies the lower-level constraints and all directions
+  // in the pool are improving, so only the constraints that a direction moves
+  // towards have to be checked. These are the ones stored with it.
+  for (size_t p = 0; p < pool.size(); p++){
+    const IMPROVING_DIRECTION &w = pool[p];
+    bool isFeasible(true);
+    for (size_t i = 0; i < w.uselessIneqsIdx.size() && isFeasible; i++){
+      isFeasible = (w.uselessIneqsVals[i] - slack[w.uselessIneqsIdx[i]] <= etol);
+    }
+    if (isFeasible) feasImprDirs_.push_back(w);
+  }
+
+  const bool foundSolution(!feasImprDirs_.empty());
+  localModel_->cutStats.poolCalls++;
+  if (foundSolution){
+    localModel_->cutStats.poolSuccess++;
+    std::sort(feasImprDirs_.begin(), feasImprDirs_.end());
+    loadImprovingDirection(feasImprDirs_[0], uselessIneqs, improvingDir,
+                           lRows, lCols);
+    // As for the local search: a feasible direction solves the problem
+    localModel_->isImprovingDirectionProblemSolved = true;
+    localModel_->isCutGenerationDone = true;
+    localModel_->improvingDirectionFound = true;
+  }
+  // If there is none, nothing is proved, and the usual search follows
+  localModel_->cutStats.cpuPool +=
+    localModel_->broker_->subTreeTimer().getTime() - startTime;
+
+  return foundSolution;
+}
+
+//#############################################################################
+void
+MibSCutGenerator::updateImprovingDirectionPool(const double *improvingDir)
+{
+  const double scoreDecay(0.999);
+  std::vector<IMPROVING_DIRECTION> &pool = localModel_->seenImprovingDirections;
+  const int lCols(localModel_->getLowerDim());
+  const int lRows(localModel_->getLowerRowNum());
+  const size_t maxSize(localModel_->MibSPar_->entry
+                       (MibSParams::maxImprovingDirectionPoolSize));
+
+  // The MILP solver returns integer values only up to a tolerance
+  std::vector<double> w(lCols), G2w(lRows);
+  for (int i = 0; i < lCols; i++){
+    w[i] = floor(improvingDir[i] + 0.5);
+  }
+  localModel_->getG2Matrix()->times(&w[0], &G2w[0]);
+  IMPROVING_DIRECTION dir = makeImprovingDirection(&w[0], &G2w[0], lRows, lCols);
+
+  for (size_t p = 0; p < pool.size(); p++){
+    pool[p].score *= scoreDecay;
+  }
+
+  size_t pos(std::find(pool.begin(), pool.end(), dir) - pool.begin());
+  if (pos == pool.size()){
+    // The pool is sorted, so the last direction has the lowest score
+    if (pool.size() >= maxSize) pool.pop_back();
+    pool.push_back(dir);
+    pos = pool.size() - 1;
+  }
+  pool[pos].score += 1.0;
+  for (; pos > 0 && pool[pos].score > pool[pos - 1].score; pos--){
+    std::swap(pool[pos], pool[pos - 1]);
+  }
+}
+
+//#############################################################################
 /** Local search for improving feasible directions w. It builds w from unit
     steps +-e_j, and takes only steps that help: if a constraint is violated,
     one of the remaining steps must reduce its left-hand side, and if w is
@@ -7513,40 +7594,6 @@ bool MibSCutGenerator::findImprovingDirectionLocalSearch(
     for (i = 0; i < ID.uselessIneqsIdx.size(); i++){
       idx = ID.uselessIneqsIdx[i];
       uselessIneqs[idx] = ID.uselessIneqsVals[i];
-    }
-
-    // Add Feasible Improving Directions to seenImprovingDirections
-    // This part should be moved in MibSBilevel
-    int useImprovingDirPool = localModel_->MibSPar_->entry(
-          MibSParams::useImprovingDirectionPool);
-
-    if(useImprovingDirPool){
-      // std::cout << "Curr: " << localModel_->seenImprovingDirections.size() << "\n";
-      int maxIDSize = localModel_->MibSPar_->entry(
-          MibSParams::maxImprovingDirectionPoolSize);
-      if (localModel_->seenImprovingDirections.size() < maxIDSize){
-
-        for (std::vector<IMPROVING_DIRECTION>::iterator it = feasImprDirs_.begin(); 
-              it != feasImprDirs_.end(); ++it) {
-          localModel_->seenImprovingDirections.push_back(*it);
-        }
-
-        // std::cout << "Before: " << localModel_->seenImprovingDirections.size() << "\n";
-        
-        std::sort(localModel_->seenImprovingDirections.begin(), 
-                  localModel_->seenImprovingDirections.end());
-
-        localModel_->seenImprovingDirections.erase(
-            std::unique(localModel_->seenImprovingDirections.begin(), 
-                        localModel_->seenImprovingDirections.end()), 
-                        localModel_->seenImprovingDirections.end());
-
-        // std::cout << "After: " << localModel_->seenImprovingDirections.size() << "\n";
-
-        if (localModel_->seenImprovingDirections.size() > maxIDSize) {
-          localModel_->seenImprovingDirections.resize(maxIDSize);
-        }
-      }
     }
   } 
 

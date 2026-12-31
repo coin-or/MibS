@@ -39,6 +39,8 @@ struct IMPROVING_DIRECTION {
     double quality = 0.0;
     double numIneqs = 0.0;
     double objVal = 0.0;
+    /** How often the direction gave a cut, with recent uses counting more **/
+    double score = 0.0;
     
     // Sparser directions first, then those with fewer and then less
     // useful inequalities. This must be a strict weak ordering for
@@ -68,11 +70,14 @@ struct ID_STATISTICS {
     int intCallSuccess;
     int localSearchSuccess;
     int MILPSuccess;
+    int poolSuccess;
     int localSearchCalls;
     int MILPCalls;
+    int poolCalls;
     int intersectionSuccess;
     double cpuLocalSearch;
     double cpuMILP;
+    double cpuPool;
 };
 
 
