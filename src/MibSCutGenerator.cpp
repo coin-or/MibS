@@ -841,11 +841,6 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
 		}
 	    }
 
-	    if(valsList.size() == 0){
-		throw CoinError("An invalid intersection cut is generated (length = 0)",
-				"intersectionCuts", "MibSCutGenerator");
-	    }
-
 	    // Discard a cut that is numerically unsafe. In exact arithmetic
 	    // the current solution violates an intersection cut by exactly
 	    // one, but a cut computed from a tableau that contains earlier
@@ -855,14 +850,17 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
 	    // cutting off nothing in floating point and is generated again at
 	    // every pass, so the node is never finished. Without a cut, the
 	    // node is branched on instead, on a linking variable if the
-	    // solution is integral.
+	    // solution is integral. The same holds for a cut without
+	    // coefficients: if the only blocked rays leave the bilevel free
+	    // set very far away, all coefficients are below the tolerance.
 	    double maxElem(0.0), minElem(ALPS_DBL_MAX), activity(0.0);
 	    for(i = 0; i < (int) valsList.size(); i++){
 		maxElem = CoinMax(maxElem, fabs(valsList[i]));
 		minElem = CoinMin(minElem, fabs(valsList[i]));
 		activity += valsList[i] * sol[indexList[i]];
 	    }
-	    if((maxElem > MIBS_IC_MAX_DYNAMISM * minElem) ||
+	    if(valsList.empty() ||
+	       (maxElem > MIBS_IC_MAX_DYNAMISM * minElem) ||
 	       (activity - cutUb < MIBS_IC_MIN_REL_VIOLATION * maxElem)){
 		localModel_->counterDiscardedIC_++;
 	    }else{
