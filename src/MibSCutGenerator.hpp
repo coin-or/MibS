@@ -208,6 +208,24 @@ class MibSCutGenerator : public BlisConGenerator {
                                       std::vector<double> &alphaVec,
                                       std::vector<std::vector<double> > &rowTimesRays);
 
+    /** Number of rays that the bilevel free set blocks, and depth of the cut:
+        its distance from the LP solution in the space of the nonbasic
+        variables, with the coefficients as they are in the final cut **/
+    void measureCut(const MibSRays &extRay, const int *isBasic,
+                    const std::vector<double> &alpha,
+                    int &numBlocked, double &depth) const;
+
+    /** Choose the direction in feasImprDirs_ whose bilevel free set blocks the
+        fewest rays, with ties broken by the depth of the cut and then by the
+        order in feasImprDirs_, and compute the step length alpha along each
+        ray. uselessIneqs and improvingDir hold the first direction on entry
+        and the chosen one on return. Return false if no ray is blocked **/
+    bool chooseImprovingDirection(const MibSRays &extRay, const int *isBasic,
+                                  double *uselessIneqs, double *improvingDir,
+                                  int numStruct, int numNonBasic, double *lpSol,
+                                  std::vector<double> &alpha,
+                                  std::vector<std::vector<double> > &rowTimesRays);
+
     /** Helper function for hypercube IC*/
     void storeBestSolHypercubeIC(const double* lpSol, double optLowerObj,
                                  bool &isTimeLimReached);
