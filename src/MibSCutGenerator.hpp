@@ -122,10 +122,6 @@ class MibSCutGenerator : public BlisConGenerator {
   CoinPackedMatrix *G2ColOrd_;
   /** Collection of feasible improving direction found during LocalSearch **/
   std::vector<IMPROVING_DIRECTION> feasImprDirs_;
-  /** Collection of directions {-1, 1} ordered based on LL obj coeff **/
-  std::vector<std::vector<double>> allOrdDirs_;
-  /** Order of LL variables indices to pick during LocalSearch **/
-  int    *ordlColIndices_;        
     
  public:
    
@@ -137,9 +133,6 @@ class MibSCutGenerator : public BlisConGenerator {
 
    /****************************************************************/
    //  feb223
-   /** Helper function for enumerating ImprovingDirections **/
-   void generateNeighbors(int k, double *wLb, double *wUb, double *rhs);
-
    /** Helper function for ImprovingDirectionIC **/
    bool findImprovingDirectionLocalSearch(double *uselessIneqs, double *improvingDir,
                                 double *lpSol, bool &isTimeLimReached);
@@ -205,11 +198,43 @@ class MibSCutGenerator : public BlisConGenerator {
                                                double* lpSol,
                                                double k = 0);
 
-    /** Helper function for ImprovingDirectionIC*/
+    /** Helper function for ImprovingDirectionIC. rowTimesRays holds the
+        products of the follower's rows and bounds with the rays. Missing ones
+        are added, so that several directions at one point can share them.
+        Pass an empty vector at a new point **/
     bool getAlphaImprovingDirectionIC(const MibSRays &extRay, double *uselessIneqs,
                                       double* lowerSolution,
                                       int numStruct, int numNonBasic, double* lpSol,
-                                      std::vector<double> &alphaVec);
+                                      std::vector<double> &alphaVec,
+                                      std::vector<std::vector<double> > &rowTimesRays);
+
+    /** Number of rays that the bilevel free set blocks, and depth of the cut:
+        its distance from the LP solution in the space of the nonbasic
+        variables, with the coefficients as they are in the final cut **/
+    void measureCut(const MibSRays &extRay, const int *isBasic,
+                    const std::vector<double> &alpha,
+                    int &numBlocked, double &depth) const;
+
+    /** Choose the direction in feasImprDirs_ whose bilevel free set blocks the
+        fewest rays, with ties broken by the depth of the cut and then by the
+        order in feasImprDirs_, and compute the step length alpha along each
+        ray. uselessIneqs and improvingDir hold the first direction on entry
+        and the chosen one on return. Return false if no ray is blocked **/
+    bool chooseImprovingDirection(const MibSRays &extRay, const int *isBasic,
+                                  double *uselessIneqs, double *improvingDir,
+                                  int numStruct, int numNonBasic, double *lpSol,
+                                  std::vector<double> &alpha,
+                                  std::vector<std::vector<double> > &rowTimesRays);
+
+    /** Collect in feasImprDirs_ the directions of the pool
+        (seenImprovingDirections) that are feasible at lpSol. Return whether
+        there is one. If not, a direction may still exist **/
+    bool findImprovingDirectionInPool(double *uselessIneqs, double *improvingDir,
+                                      const double *lpSol);
+
+    /** Raise the score of the direction that gave a cut, adding it to the pool
+        if it is new, and lower all others **/
+    void updateImprovingDirectionPool(const double *improvingDir);
 
     /** Helper function for hypercube IC*/
     void storeBestSolHypercubeIC(const double* lpSol, double optLowerObj,

@@ -400,6 +400,7 @@ private:
     std::map<std::vector<double>, LINKING_SOLUTION> seenLinkingSolutions;
     //std::map<std::vector<double>, LINKING_SOLUTION>::iterator it;
 
+    /** Pool of improving directions, sorted by decreasing score **/
     std::vector<IMPROVING_DIRECTION> seenImprovingDirections;
 
     bool isImprovingDirectionProblemSolved = false;

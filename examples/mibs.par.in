@@ -101,9 +101,10 @@ MibS_auxiliaryInfoFile @top_srcdir@/data/general/random/int0sum_i0_10.aux
 #MibS_useLocalSearchDepthUb           -1
 ##### The oracle needs the IDIC and turns off the other intersection cuts
 #MibS_useImprovingDirectionOracle     0
-##### The next two are experimental: directions are stored but not used yet
+##### Reuse the directions that gave cuts before, and search only if none is
+##### feasible
 #MibS_useImprovingDirectionPool       0
-#MibS_maxImprovingDirectionPoolSize   200
+#MibS_maxImprovingDirectionPoolSize   50
 #MibS_useHypecubeIC                   1
 #MibS_useBoundCut                     1
 #MibS_boundCutOptimal                 1
