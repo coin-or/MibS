@@ -21,6 +21,7 @@
 #include "MibSSolution.hpp"
 #include "MibSConstants.hpp"
 #include "MibSConfig.hpp"
+#include "MibSHelp.hpp"
 
 #include "BlisConGenerator.h"
 #include "BlisConstraint.h"
@@ -47,6 +48,15 @@
 #include "OsiSymSolverInterface.hpp"
 #endif
 
+#include <chrono>
+#include <cstdint>
+#include <queue>
+#include <stack>
+using namespace std;
+using namespace chrono;
+
+// #define DEBUG_IMPROV_DIR
+
 //#############################################################################
 MibSCutGenerator::MibSCutGenerator(MibSModel *mibs)
 {
@@ -60,12 +70,24 @@ MibSCutGenerator::MibSCutGenerator(MibSModel *mibs)
   isBigMBendBinSet_ = false;
   bigMBendBin_ = 0.0;
   ImprovingDirectionICSolver_ = 0;
+  
+  // feb223
+  G2ColOrd_ = 0; 
+  ordlColIndices_ = 0;
+  if (localModel_->MibSPar_->entry(MibSParams::maxFeasImprovingDirections) > 0)
+    feasImprDirs_.reserve(localModel_->MibSPar_->entry(MibSParams::maxFeasImprovingDirections));
+
 }
 
 //#############################################################################
 MibSCutGenerator::~MibSCutGenerator()
 {
     if(ImprovingDirectionICSolver_) delete ImprovingDirectionICSolver_;
+    
+    // feb223
+    if (ordlColIndices_) delete[] ordlColIndices_;
+
+    if (G2ColOrd_) delete G2ColOrd_;
 
 }
 
@@ -327,6 +349,16 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
 	MibSBilevelFreeSetTypeISIC bilevelFreeSetType =
 	    static_cast<MibSBilevelFreeSetTypeISIC>
 	    (localModel_->MibSPar_->entry(MibSParams::bilevelFreeSetTypeISIC));
+
+  MibSImprovingDirectionType improvingDirectionType =
+	    static_cast<MibSImprovingDirectionType>
+	    (localModel_->MibSPar_->entry(MibSParams::improvingDirectionType));
+
+  MibSTreeNode * node = static_cast<MibSTreeNode *>(localModel_->activeNode_);
+  int depth = node->getDepth();
+  int localSearchLb = localModel_->MibSPar_->entry(MibSParams::useLocalSearchDepthLb);
+  int localSearchUb = localModel_->MibSPar_->entry(MibSParams::useLocalSearchDepthUb);
+
 	
 	int useLinkingSolutionPool(localModel_->MibSPar_->entry
 		       (MibSParams::useLinkingSolutionPool));
@@ -477,7 +509,7 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
 		supportPos[numSupport] = j;
 		support[numSupport] = basicIndex[j];
 		numSupport++;
-	    }
+	}
 	}
 
 	MibSRays extRay(numStruct, numNonBasic, numSupport, support);
@@ -516,14 +548,14 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
 		    if(colLb[i] > etol){
 			for(k = 0; k < numSupport; k++){
 			    rayValues[k] = -1 * coef[supportPos[k]];
-			}
+			    }
 			extRay.setOwn(cnt, i, 1);
 			cnt++;
 		    }
 		    else{
 			for(k = 0; k < numSupport; k++){
 			    rayValues[k] = coef[supportPos[k]];
-			}
+			    }
 			extRay.setOwn(cnt, i, -1);
 			cnt++;
 		    }
@@ -533,7 +565,7 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
 		    rayValues = extRay.getSupportValues(cnt);
 		    for(k = 0; k < numSupport; k++){
 			rayValues[k] = -1 * coef[supportPos[k]];
-		    }
+			}
 		    extRay.setOwn(cnt, i, 1);
 		    cnt++;
 		}
@@ -543,12 +575,12 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
 		rayValues = extRay.getSupportValues(cnt);
 		for(k = 0; k < numSupport; k++){
 		    rayValues[k] = coef[supportPos[k]];
-		}
+		    }
 		extRay.setOwn(cnt, i, -1);
 		cnt++;
 	    }
 	}
-
+	
 	delete [] supportPos;
 	delete [] support;
 	
@@ -601,16 +633,77 @@ MibSCutGenerator::intersectionCuts(BcpsConstraintPool &conPool,
         case MibSIntersectionCutImprovingDirection:
 	    {
 		double *uselessIneqs = new double[lRows + 2 * lCols];
-	        double *lowerLevelSol = new double[lCols];
-	        CoinZeroN(uselessIneqs, lRows);
-	        CoinZeroN(lowerLevelSol, lCols);
-	        if (!findLowerLevelSolImprovingDirectionIC(uselessIneqs, lowerLevelSol, lpSol)){
+    double *lowerLevelSol = new double[lCols];
+    CoinZeroN(uselessIneqs, lRows + 2 * lCols);
+    CoinZeroN(lowerLevelSol, lCols);
+		isTimeLimReached = false;
+    bool foundSolution(false);
+    double startTime, endTime;
+    if (improvingDirectionType == MibSImprovingDirectionTypeOptSol) {
+
+      startTime = localModel_->broker_->subTreeTimer().getTime();
+
+      int k(localModel_->MibSPar_->entry(MibSParams::maxNeighborhoodSize));
+
+      if (k > 0 && 
+        ((localSearchLb < 0 && localSearchUb < 0) ||
+         (depth >= localSearchLb && depth <= localSearchUb))){
+        foundSolution = findLowerLevelSolImprovingDirectionIC(uselessIneqs, lowerLevelSol, lpSol, 
+                                                              static_cast<double>(k));
+      } else {
+        foundSolution = findLowerLevelSolImprovingDirectionIC(uselessIneqs, lowerLevelSol, lpSol);
+      }
+
+      endTime = localModel_->broker_->subTreeTimer().getTime();
+
+      localModel_->cutStats.cpuMILP += endTime - startTime;
+
+      localModel_->cutStats.MILPCalls++;
+
+      if (foundSolution) {
+        localModel_->cutStats.MILPSuccess++;
+      }
+    } else 
+    if (improvingDirectionType == MibSImprovingDirectionTypeLocalSearch){
+        // std::cout << "Depth: " << depth << " ";
+
+        if ((localSearchLb < 0 && localSearchUb < 0) ||
+            (depth >= localSearchLb && depth <= localSearchUb)){
+            // std::cout << "Using Local search" << std::endl;
+          foundSolution = findImprovingDirectionLocalSearch(uselessIneqs, lowerLevelSol, lpSol,
+                                                   isTimeLimReached);
+        } else {
+          // std::cout << "Using Opt Solution" << std::endl;
+          startTime = localModel_->broker_->subTreeTimer().getTime();
+
+          foundSolution = findLowerLevelSolImprovingDirectionIC(uselessIneqs, lowerLevelSol, lpSol);
+
+          endTime = localModel_->broker_->subTreeTimer().getTime();
+
+          localModel_->cutStats.cpuMILP += endTime - startTime;
+
+          localModel_->cutStats.MILPCalls++;
+
+          if (foundSolution) {
+            localModel_->cutStats.MILPSuccess++;
+          }
+        }
+    }
+ 	        if (!foundSolution){
+		    delete [] uselessIneqs;
+		    delete [] lowerLevelSol;
+		    goto TERM_INTERSECTIONCUT;
+                }                   
+		if(isTimeLimReached == true){
 		    delete [] uselessIneqs;
 		    delete [] lowerLevelSol;
 		    goto TERM_INTERSECTIONCUT;
                 }                   
 		intersectionFound = getAlphaImprovingDirectionIC(extRay, uselessIneqs, lowerLevelSol,
 							 numStruct, numNonBasic, lpSol, alpha);
+
+          localModel_->cutStats.intersectionSuccess += intersectionFound;
+
 	        delete [] uselessIneqs;
 	        delete [] lowerLevelSol;
 	        break;
@@ -1250,7 +1343,7 @@ MibSCutGenerator::solveModelIC(double *uselessIneqs, double *ray, double *rhs,
 //#############################################################################
 bool
 MibSCutGenerator::findLowerLevelSolImprovingDirectionIC(double *uselessIneqs, double *lowerLevelSol,
-						double* lpSol)
+						double* lpSol, double k)
 {
     std::string feasCheckSolver(localModel_->MibSPar_->entry
 				(MibSParams::feasCheckSolver));
@@ -1435,6 +1528,7 @@ MibSCutGenerator::findLowerLevelSolImprovingDirectionIC(double *uselessIneqs, do
 	else{
 	    rhs = origRowUb[rowIndex];
 	}
+  
 	nSolver->setRowUpper(2 * i + 1, rhs - lCoeffsTimesLpSol[i]);
     }
 
@@ -1442,11 +1536,27 @@ MibSCutGenerator::findLowerLevelSolImprovingDirectionIC(double *uselessIneqs, do
     for(i = 0; i < lCols; i++){
 	colIndex = lColInd[i];
 	value = lpSol[colIndex];
-	nSolver->setColLower(i, ceil(origColLb[colIndex] - value -
-                                      localModel_->etol_));
-        nSolver->setColUpper(i, floor(origColUb[colIndex] - value +
-                                     localModel_->etol_));
+  // feb223: w = 0 should be always a feasible direction
+	nSolver->setColLower(i, CoinMin(ceil(origColLb[colIndex] - value -
+                                      localModel_->etol_), 0.0));
+  nSolver->setColUpper(i, CoinMax(floor(origColUb[colIndex] - value +
+                                localModel_->etol_), 0.0));
     }
+  // nSolver->setColLower(i, ceil(origColLb[colIndex] - value -
+  //                                     localModel_->etol_));
+  // nSolver->setColUpper(i, floor(origColUb[colIndex] - value +
+  //                               localModel_->etol_));
+  //  }
+
+  if (k > localModel_->etol_){
+    // Add ||w||_1 <= k
+    colIndex = lCols + lRows;
+    for(i = 0; i < 2 * lCols; i++){
+      addedRow.insert(colIndex + i, 1.00);
+    }
+    nSolver->addRow(addedRow, -infinity, k);
+    addedRow.clear();
+  }
 
     remainingTime = timeLimit - localModel_->broker_->subTreeTimer().getTime();
     remainingTime = CoinMax(remainingTime, 5.00);
@@ -1500,18 +1610,28 @@ MibSCutGenerator::findLowerLevelSolImprovingDirectionIC(double *uselessIneqs, do
 #endif
     }
 
-    //nSolver->writeLp("water");
+    // nSolver->writeLp("water");
     nSolver->branchAndBound();
+
+    if (k > localModel_->etol_){
+      // delete row ||w||_1 <= k
+      int numRows = nSolver->getNumRows() - 1;
+      nSolver->deleteRows(1, &(numRows));
+    }
 
     if(((feasCheckSolver == "SYMPHONY") && (sym_is_time_limit_reached
 					   (dynamic_cast<OsiSymSolverInterface *>
 					    (nSolver)->getSymphonyEnvironment())))
        || (timeLimit - localModel_->broker_->subTreeTimer().getTime() < 3)){
+        localModel_->isImprovingDirectionProblemSolved = false;
         localModel_->setTimeLimitReached(); // YX: replace shouldPrune_ by timeout
     }
     else if(nSolver->isProvenOptimal()){
-	const double *optSol = nSolver->getColSolution();
-	CoinDisjointCopyN(optSol, lCols, lowerLevelSol);
+      
+      localModel_->isImprovingDirectionProblemSolved = true;
+
+      const double *optSol = nSolver->getColSolution();
+      CoinDisjointCopyN(optSol, lCols, lowerLevelSol);
       // YX: numerical issue; skip if the lowerLevelSol found is all zero
       for(i = 0; i < lCols; i++){
         if(fabs(lowerLevelSol[i]) > etol){
@@ -1523,7 +1643,75 @@ MibSCutGenerator::findLowerLevelSolImprovingDirectionIC(double *uselessIneqs, do
         CoinDisjointCopyN(optSol + lCols, numContCols, uselessIneqs);
         foundSolution = true;
       }
+
+      int useImprovingDirectionPool = localModel_->MibSPar_->entry(
+                MibSParams::useImprovingDirectionPool);
+      
+      if (useImprovingDirectionPool && foundSolution){
+        int maxIDSize = localModel_->MibSPar_->entry(
+                MibSParams::maxImprovingDirectionPoolSize);
+        if (localModel_->seenImprovingDirections.size() < 
+            maxIDSize){
+          double zerotol(1e-7);
+          IMPROVING_DIRECTION w;
+          for (i = 0; i < lCols; i++){
+            if (fabs(lowerLevelSol[i]) > zerotol){
+              w.idx.push_back(i);
+              w.vals.push_back(lowerLevelSol[i]);
+            }
+          }
+
+          for (i = 0; i < numContCols; i++){
+            if (uselessIneqs[i] > zerotol){
+              w.uselessIneqsIdx.push_back(i);
+              w.uselessIneqsVals.push_back(uselessIneqs[i]);
+              w.quality += uselessIneqs[i];
+            }
+          }
+          w.numIneqs = w.uselessIneqsVals.size();
+
+          localModel_->seenImprovingDirections.push_back(w);
+
+        }
+      }
     }
+    else if (nSolver->isProvenPrimalInfeasible()){
+      // feb223
+      // when using ImprovingDirectionOracle infeasibility here
+      // means that the current solution is bilevel feasible (if integral)
+      // This holds only without the row ||w||_1 <= k: with it,
+      // infeasibility shows only that no improving direction is that short
+      if (k <= localModel_->etol_){
+        localModel_->isImprovingDirectionProblemSolved = true;
+      }
+    }
+    else{
+      //this case should not happen when we use intersection cut for removing
+	//the optimal solution of relaxation which satisfies integrality requirements
+	// std::cout << "iteration = " << localModel_->countIteration_ << std::endl;
+	// std::cout << "remaining time = " << remainingTime << std::endl;
+	// std::cout << "current time = " << timeLimit - localModel_->broker_->subTreeTimer().getTime() << std::endl;
+	// throw CoinError("The MIP which is solved for ImprovingDirectionIC, cannot be infeasible!",
+	// 		"findLowerLevelSolImprovingDirectionIC", "MibSCutGenerator");
+    }
+
+    int branchPar = localModel_->MibSPar_->entry(MibSParams::branchStrategy);
+
+    if (k > localModel_->etol_ && !foundSolution && 
+     (((branchPar == MibSBranchingStrategyLinking) && 
+       (localModel_->bS_->isLinkVarsFixed_)) ||
+      ((branchPar == MibSBranchingStrategyFractional))) && 
+       (localModel_->bS_->isIntegral_)){
+      // This point MUST be separated, so solve the full MILP
+      localModel_->isImprovingDirectionProblemSolved = false;
+      foundSolution = findLowerLevelSolImprovingDirectionIC(uselessIneqs, 
+                                                            lowerLevelSol,
+                                                            lpSol);
+    } else {
+      localModel_->isCutGenerationDone = true;
+      localModel_->improvingDirectionFound = foundSolution;
+    }
+    
     delete [] lCoeffsTimesLpSol;
     return foundSolution;
 }
@@ -5896,7 +6084,7 @@ MibSCutGenerator::generateConstraints(BcpsConstraintPool &conPool)
                                !bS->isLinkVarsIntegral_) &&
                               bS->isLowerSolved_ != false &&
                               bS->isProvenOptimal_ != false));
-
+           
   int returnVal(0);
            
   if ((useBoundCut) && (localModel_->boundingPass_ <= 1)){
@@ -5968,7 +6156,7 @@ MibSCutGenerator::generateConstraints(BcpsConstraintPool &conPool)
         }
         else{
            returnVal = bendersInterdictionMultipleCuts(conPool);
-        }
+        }		  
         numCuts += returnVal;
         localModel_->counterBendersInterdict_ += returnVal;        
      }
@@ -5986,7 +6174,9 @@ MibSCutGenerator::generateConstraints(BcpsConstraintPool &conPool)
      
      if (useImprovingDirectionIC == PARAM_ON){
         cutType = MibSIntersectionCutImprovingDirection;
+        localModel_->cutStats.intCalls++;
         returnVal = intersectionCuts(conPool, bS->optLowerSolutionOrd_, cutType);
+        localModel_->cutStats.intCallSuccess += returnVal;
         if (returnVal || localModel_->bS_->shouldPrune_){
            localModel_->counterXYIntIDIC_++;
         }else{
@@ -6040,13 +6230,13 @@ MibSCutGenerator::generateConstraints(BcpsConstraintPool &conPool)
            localModel_->MibSPar_->entry(MibSParams::bendersInterdictionCutType);
         if(bendersInterdictionCutType == MibSBendersInterdictionCutTypeJustOneCut){
            returnVal = bendersInterdictionOneCut(conPool,
-                                              bS->optLowerSolutionOrd_);
+                                                bS->optLowerSolutionOrd_);
         }else{
            returnVal = bendersInterdictionMultipleCuts(conPool);
         }
         localModel_->counterBendersInterdict_ += returnVal;
         numCuts += returnVal;
-     }
+        }		  
      if (useImprovingDirectionIC == PARAM_ON &&
          (IDICGenStrategy == MibSIDICGenStrategyLInt ||
           IDICGenStrategy == MibSIDICGenStrategyYLInt ||
@@ -6054,7 +6244,9 @@ MibSCutGenerator::generateConstraints(BcpsConstraintPool &conPool)
           (IDICGenStrategy == MibSIDICGenStrategyAlwaysRoot &&
            localModel_->activeNode_->getDepth() == 0))){
         cutType = MibSIntersectionCutImprovingDirection;
+        localModel_->cutStats.fracCalls++;
         returnVal = intersectionCuts(conPool, bS->optLowerSolutionOrd_, cutType);
+        localModel_->cutStats.fracCallSuccess += returnVal;
         if (returnVal || localModel_->bS_->shouldPrune_){
            localModel_->counterLIntIDIC_++;
         }else{
@@ -6117,14 +6309,16 @@ MibSCutGenerator::generateConstraints(BcpsConstraintPool &conPool)
          IDICGenStrategy == MibSIDICGenStrategyYLInt ||
          IDICGenStrategy == MibSIDICGenStrategyAlways ||
          (IDICGenStrategy == MibSIDICGenStrategyAlwaysRoot &&
-          localModel_->activeNode_->getDepth() == 0))){
+              localModel_->activeNode_->getDepth() == 0))){
         cutType = MibSIntersectionCutImprovingDirection;
+        localModel_->cutStats.fracCalls++;
         returnVal = intersectionCuts(conPool, bS->optLowerSolutionOrd_, cutType);
+        localModel_->cutStats.fracCallSuccess += returnVal;
         if (returnVal || localModel_->bS_->shouldPrune_){
            localModel_->counterYIntIDIC_++;
         }else{
            localModel_->counterYIntIDICFail_++;
-        }
+     }
         numCuts += returnVal;
      }
      if (useImprovingSolutionIC == PARAM_ON &&
@@ -6141,7 +6335,7 @@ MibSCutGenerator::generateConstraints(BcpsConstraintPool &conPool)
                    MibSBilevelFreeSetTypeISICWithLLOptSol && haveSecondLevelSol) ||
                   localModel_->MibSPar_->entry(MibSParams::bilevelFreeSetTypeISIC) ==
                   MibSBilevelFreeSetTypeISICWithNewLLSol){
-           cutType = MibSIntersectionCutImprovingSolution;
+        cutType = MibSIntersectionCutImprovingSolution;
            returnVal = intersectionCuts(conPool, bS->optLowerSolutionOrd_, cutType);
            if (returnVal){
               localModel_->counterYIntISIC_++;
@@ -6157,7 +6351,9 @@ MibSCutGenerator::generateConstraints(BcpsConstraintPool &conPool)
           (IDICGenStrategy == MibSIDICGenStrategyAlwaysRoot &&
            localModel_->activeNode_->getDepth() == 0))){
         cutType = MibSIntersectionCutImprovingDirection;
+        localModel_->cutStats.fracCalls++;
         returnVal = intersectionCuts(conPool, bS->optLowerSolutionOrd_, cutType);
+        localModel_->cutStats.fracCallSuccess += returnVal;
         if (returnVal || localModel_->bS_->shouldPrune_){
            localModel_->counterFracIDIC_++;
         }else{
@@ -6688,4 +6884,601 @@ MibSCutGenerator::getLowerMatrices(bool getLowerConstCoefMatrix,
 	localModel_->setG2Matrix(matrixG2);
     }
 
+}
+
+void printDirection(IMPROVING_DIRECTION w){
+  std::cout << "-------------------\n";
+  for (int i = 0; i < w.idx.size(); i++){
+    std::cout << w.idx[i] << " : " << w.vals[i] << " ";
+  }
+  std::cout << "\n";
+  std::cout << "uselessIneqs: " << w.numIneqs << ", qual: " << w.quality << "\n";
+}
+
+void MibSCutGenerator::generateNeighbors(int k, double *wLb, double *wUb, double *rhs){
+  
+  struct Frame {
+      int k;              // how many element we can still move
+      int currColIdx;     // position in ordlColIndices_
+      int var;            // var this frame is working on
+      int j;              // index of the directions
+      bool shouldGoUp;    // should we increase var?
+      bool shouldGoDown;  // should we decrease var?
+      bool shouldGoZero;  // should we keep var at 0?
+      bool canGoUp;       
+      bool canGoDown;
+      bool isFeasible;
+      char step;          // Step to simulate recursion
+
+      Frame(int _k, int _currColIdx,
+            bool _shouldGoUp,
+            bool _shouldGoDown,
+            bool _shouldGoZero)
+          : k(_k), 
+            currColIdx(_currColIdx),
+            shouldGoUp(_shouldGoUp),
+            shouldGoDown(_shouldGoDown),
+            shouldGoZero(_shouldGoZero),
+            canGoUp(false),
+            canGoDown(false),
+            isFeasible(true),
+            j(0),
+            step('I')
+            {}
+  };
+  IMPROVING_DIRECTION imprDir;
+  imprDir.idx.reserve(k);
+  imprDir.vals.reserve(k);
+  imprDir.uselessIneqsIdx.reserve(k);
+  imprDir.uselessIneqsVals.reserve(k);
+  imprDir.quality = 0;
+  imprDir.numIneqs = 0;
+  imprDir.objVal = 0;
+
+  int lRows(localModel_->getLowerRowNum());
+  int lCols(localModel_->getLowerDim());
+  double *lObjCoeff(localModel_->getLowerObjCoeffs());
+  double lObjSense(localModel_->getLowerObjSense());
+  const double* elem = G2ColOrd_->getElements();
+  const int* indices = G2ColOrd_->getIndices();
+  CoinBigIndex last;
+
+  int i(0), var(0);
+  bool keepOn(true);
+  bool shouldHaltThisFrame(false);
+  double zerotol(1e-5);
+  double dir, quality(0), objVal(0);
+
+  int maxFeasIDs = localModel_->MibSPar_->entry(MibSParams::maxFeasImprovingDirections);
+  double *G2w = new double[lRows];
+  double *w   = new double[lCols];
+
+  CoinZeroN(G2w, lRows);
+  CoinZeroN(w, lCols);
+
+  if (!ordlColIndices_){
+    ordlColIndices_ = new int[lCols];
+    double *normG2cols = new double[lCols];
+    CoinZeroN(normG2cols, lCols);
+    for (int i = 0; i < lCols; i++){
+      ordlColIndices_[i] = i;
+    }
+
+    const double* elem = G2ColOrd_->getElements();
+
+    for (int i = 0; i < lCols; i++){
+      CoinBigIndex last = G2ColOrd_->getVectorLast(i);
+      for (CoinBigIndex j = G2ColOrd_->getVectorFirst(i); j < last; ++j){
+        normG2cols[i] += elem[j];
+      }
+    }
+
+    // ORDER BASED ON OBJCOEFF
+    // std::sort(ordlColIndices_, ordlColIndices_ + lCols, 
+    //           [&lObjCoeff, lObjSense](size_t i1, size_t i2) 
+    //           {return lObjSense * lObjCoeff[i1] < lObjSense * lObjCoeff[i2];});
+
+    // ORDER BASED ON NORM OF G2 COLS
+    std::sort(ordlColIndices_, ordlColIndices_ + lCols, 
+              [&normG2cols](size_t i1, size_t i2) 
+              {return normG2cols[i1] < normG2cols[i2];}); 
+    delete[] normG2cols;
+  }
+
+  // for (int i = 0; i < lCols; i++){
+  //   ordlColIndices_[i] = i;
+  // }
+
+  if (allOrdDirs_.empty()){
+    allOrdDirs_.resize(localModel_->getLowerDim(), std::vector<double>(2));
+    for (i = 0; i < lCols; i++){
+      var = ordlColIndices_[i];
+      // Which is the preferred direction?
+      if (lObjSense * lObjCoeff[var] >= -zerotol){
+        allOrdDirs_[var][0] = -1;
+        allOrdDirs_[var][1] = 1;
+      } else {
+        allOrdDirs_[var][0] = 1;
+        allOrdDirs_[var][1] = -1;
+      }
+    }
+  }
+
+  std::stack<Frame, std::deque<Frame>> queue;
+  // Initialize the stack
+  queue.emplace(k, 0, true, true, true);
+
+  while (keepOn && !queue.empty()) {
+
+    // Access the top
+    Frame &frame = queue.top();
+
+    shouldHaltThisFrame = false;
+
+    switch (frame.step) {
+        case 'I': // Initialize this Frame
+            frame.var = ordlColIndices_[frame.currColIdx];
+            frame.canGoUp = (frame.shouldGoUp && (w[frame.var] + 1 - wUb[frame.var] < zerotol)) ? true : false;
+            frame.canGoDown = (frame.shouldGoDown && (w[frame.var] - 1 - wLb[frame.var] > -zerotol)) ? true : false;
+            frame.step = 'D';
+
+        case 'D': // Moving along one direction
+            last = G2ColOrd_->getVectorLast(frame.var);
+            dir = allOrdDirs_[frame.var][frame.j];
+            if ((dir > 0 && frame.canGoUp) || (dir < 0 && frame.canGoDown)){
+              
+              // Add w_i * G2_i to G2w
+              for (CoinBigIndex j = G2ColOrd_->getVectorFirst(frame.var); j < last; ++j){
+                G2w[indices[j]] += dir * elem[j];
+              }
+
+              // Is this feasible? 
+              // Reset the flag first: each direction of this variable
+              // must be judged on its own
+              frame.isFeasible = true;
+              for (i = 0; i < lRows; i++){
+                if (G2w[i] - rhs[i] > zerotol){
+                  frame.isFeasible = false;
+                  break;
+                }
+              }
+
+              // We can increase/decrease w_i of +/-1
+              w[frame.var] += dir;
+              objVal += dir * lObjSense * lObjCoeff[frame.var];
+              
+              // for (i = 0; i < lCols; i++){
+              //   std::cout << w[i] << " ";
+              // }
+              // std::cout << std::endl;
+              // std::cout << "";
+              if (frame.isFeasible && objVal < -zerotol) {
+                // w is feasible and improving
+
+                // Fill the improving dir
+                imprDir.idx.clear();
+                imprDir.vals.clear();
+                imprDir.uselessIneqsIdx.clear();
+                imprDir.uselessIneqsVals.clear();
+                imprDir.quality = 0;
+                imprDir.numIneqs = 0;
+                
+                for (i = 0; i < lCols; i++){
+                  if (fabs(w[i]) > zerotol){
+                    imprDir.idx.push_back(i);
+                    imprDir.vals.push_back(w[i]);
+                  }
+                }
+
+                for (i = 0; i < lRows; i++){
+                  if (G2w[i] > zerotol) {
+                    imprDir.uselessIneqsIdx.push_back(i);
+                    imprDir.uselessIneqsVals.push_back(G2w[i]);
+                  } 
+                }
+
+                for (i = 0; i < imprDir.vals.size(); i++){
+                  if (imprDir.vals[i] > zerotol) {
+                    imprDir.uselessIneqsIdx.push_back(imprDir.idx[i] + lRows);
+                    imprDir.uselessIneqsVals.push_back(imprDir.vals[i]);
+                  }
+                  else {
+                    imprDir.uselessIneqsIdx.push_back(imprDir.idx[i] + lCols + lRows);
+                    imprDir.uselessIneqsVals.push_back(-imprDir.vals[i]);
+                  }
+                }
+                
+                // Add in the list of feasible and improving directions
+                if (feasImprDirs_.size() < maxFeasIDs) {
+                  quality = 0;
+                  for (i = 0; i < imprDir.uselessIneqsVals.size(); i++){
+                    quality += imprDir.uselessIneqsVals[i];
+                  }
+                  imprDir.quality = quality;
+                  imprDir.numIneqs = imprDir.uselessIneqsVals.size();
+                  // printDirection(imprDir);
+                  feasImprDirs_.push_back(imprDir);
+                  keepOn = true;  
+                } else {
+                  keepOn = false;
+                }
+              }
+            } 
+            else {
+              break; 
+            }
+        case 'N': // Go to next variable
+            if (frame.k - 1 > 0 && frame.currColIdx + 1 < lCols){
+              queue.emplace(frame.k - 1, frame.currColIdx + 1, true, true, true);
+              frame.step = 'T';
+              shouldHaltThisFrame = true;
+              break;
+            }
+        case 'T': // Keep increasing/decreasing this variable
+            if (frame.k - 1 > 0 && 
+               (frame.shouldGoUp && (w[frame.var] + 1 - wUb[frame.var] < zerotol) ||
+                frame.shouldGoDown && (w[frame.var] - 1 - wLb[frame.var] > -zerotol))){
+              dir = allOrdDirs_[frame.var][frame.j];
+              queue.emplace(frame.k - 1, frame.currColIdx, 
+                            (dir > 0 ? true : false),
+                            (dir < 0 ? true : false), 
+                            false);
+              frame.step = 'R';
+              shouldHaltThisFrame = true;
+              break;
+            } 
+            
+        case 'R': // Reset G2w and w for next iteration
+            last = G2ColOrd_->getVectorLast(frame.var);
+            dir = allOrdDirs_[frame.var][frame.j];
+            for (CoinBigIndex j = G2ColOrd_->getVectorFirst(frame.var); j < last; ++j){
+              G2w[indices[j]] -= dir * elem[j];
+            }
+            
+            w[frame.var] -= dir;
+            objVal -= dir * lObjSense * lObjCoeff[frame.var];
+    }
+
+    if (shouldHaltThisFrame) continue;
+    
+    // We finished to process one direction, go to next for this var
+    frame.j += 1;
+    frame.step = 'D';
+    if (frame.j > 1){
+      // frame refers to the top of the stack, which pop() destroys
+      const int frameK = frame.k;
+      const int nextColIdx = frame.currColIdx + 1;
+      const bool shouldGoZero = frame.shouldGoZero;
+      queue.pop(); // No more directions to try, remove from stack
+      if (shouldGoZero && (nextColIdx < lCols)){
+        // Recurse with w[var] = 0
+        queue.emplace(frameK, nextColIdx, true, true, true);
+      }
+    }
+  }
+
+  delete[] G2w;
+  delete[] w;
+}  
+
+
+bool MibSCutGenerator::findImprovingDirectionLocalSearch(
+                        double *uselessIneqs,
+                        double *improvingDir,
+                        double *lpSol, bool &isTimeLimReached)
+{
+
+  int i, idx;
+  double zerotol(localModel_->etol_), quality(0);
+  bool foundSolution(false), getA2G2Matrix(false), getG2Matrix(false);
+  int colIndex;
+  OsiSolverInterface *oSolver = localModel_->solver();
+  double infinity(oSolver->getInfinity());
+  int maxFeasIDs = localModel_->MibSPar_->entry(MibSParams::maxFeasImprovingDirections);
+
+  int *lColIndices(localModel_->getLowerColInd());
+  int *lRowIndices = localModel_->getLowerRowInd();
+  int lCols(localModel_->getLowerDim());
+  int lRows(localModel_->getLowerRowNum());
+  double *llSol = new double[lCols];
+  double *lObjCoeff(localModel_->getLowerObjCoeffs());
+  double lObjSense(localModel_->getLowerObjSense()); // 1 min; -1 max
+  double *rhs = new double[lRows];
+  double *rowLb(localModel_->getOrigRowLb());
+  double *rowUb(localModel_->getOrigRowUb());
+  char *origRowSense(localModel_->getOrigRowSense());
+
+  double *origColLb(localModel_->getOrigColLb());
+  double *origColUb(localModel_->getOrigColUb());
+
+  double *currColLb = new double[lCols];
+	double *currColUb = new double[lCols];
+
+  IMPROVING_DIRECTION ID;
+
+  if(!localModel_->getLowerConstCoefMatrix()){
+	  getA2G2Matrix = true;
+  }
+
+  if(!localModel_->getG2Matrix()){
+	  getG2Matrix = true;
+  }
+
+  if((getA2G2Matrix) || (getG2Matrix)){
+	  getLowerMatrices(getA2G2Matrix, false, getG2Matrix);
+  }
+
+  // We need Column Ordered G2
+  if (!G2ColOrd_){
+    // Always a copy, so that the destructor can delete it: G2 itself
+    // belongs to the model.
+    G2ColOrd_ = new CoinPackedMatrix(*localModel_->getG2Matrix());
+    if (!G2ColOrd_->isColOrdered()){
+      G2ColOrd_->reverseOrdering();
+    }
+  }
+
+  
+  CoinPackedMatrix *A2G2 = localModel_->getLowerConstCoefMatrix(); // A2G2
+  double *AGxy = new double[lRows];
+  A2G2->times(lpSol, AGxy);
+
+  // LL constraints are always 'L'
+  // modify rhs accordingly
+  for (i = 0; i < lRows; i++)
+  {
+    idx = lRowIndices[i];
+    if (origRowSense[idx] == 'G'){
+
+      rhs[i] = -1 * rowLb[idx] - AGxy[i];
+
+    } else if (origRowSense[idx] == 'L') {
+
+      rhs[i] = rowUb[idx] - AGxy[i];
+
+    } else {
+      assert(0);
+    }
+  }
+
+  //filling col bounds
+  CoinZeroN(currColLb, lCols);
+	CoinFillN(currColUb, lCols, infinity);
+
+  for(i = 0; i < lCols; i++){
+    colIndex = lColIndices[i];
+    currColLb[i] = origColLb[colIndex] - lpSol[colIndex];
+    currColUb[i] = origColUb[colIndex] - lpSol[colIndex];
+    if(origColUb[colIndex] >  (infinity/10)){
+      currColUb[i] = infinity;
+    }
+	}
+
+  for (i = 0; i < lCols; i++){
+    idx = lColIndices[i];
+    llSol[i] = lpSol[idx];
+  }
+
+  int k(1), max_k(localModel_->MibSPar_->entry(
+            MibSParams::maxNeighborhoodSize));
+  bool keepOn(true);
+
+  // If the currColLb/Ub are too "large" then
+  // the enumeration can take long to terminate
+  // This is a quick fix
+  for(i = 0; i < lCols; i++){
+    currColLb[i] = CoinMax(currColLb[i], -3.0);
+    currColUb[i] = CoinMin(currColUb[i], 3.0);
+  }
+
+  double startTime(localModel_->broker_->subTreeTimer().getTime());
+  
+  k = max_k;
+  // while(!foundSolution && k <= max_k){
+    // Call to k-neighbors iterative
+    generateNeighbors(k, currColLb, currColUb, rhs);
+
+    foundSolution = (feasImprDirs_.size() > 0);
+    // k++;
+  // }
+  
+  double endTime(localModel_->broker_->subTreeTimer().getTime());
+
+  double elapsedTime = endTime - startTime;
+
+  localModel_->cutStats.cpuLocalSearch += elapsedTime;
+
+  int branchPar = localModel_->MibSPar_->entry(MibSParams::branchStrategy);
+
+  localModel_->cutStats.localSearchCalls++;
+  if (foundSolution){
+    localModel_->cutStats.localSearchSuccess++;
+
+#ifdef DEBUG_IMPROV_DIR
+
+    CoinPackedMatrix *G2 = localModel_->getG2Matrix();
+
+    std::sort(feasImprDirs_.begin(), feasImprDirs_.end());
+
+    ID = feasImprDirs_[0];
+    // printDirection(ID);
+    for (i = 0; i < ID.vals.size(); i++){
+      idx = ID.idx[i];
+      improvingDir[idx] = ID.vals[i];
+    }
+
+    for (i = 0; i < ID.uselessIneqsIdx.size(); i++){
+      idx = ID.uselessIneqsIdx[i];
+      uselessIneqs[idx] = ID.uselessIneqsVals[i];
+    }
+
+    bool isFeasible = true;
+    double *G2w = new double[lRows];
+    CoinZeroN(G2w, lRows);
+    G2->times(improvingDir, G2w);
+
+    // G2 * id <= b2 - A2x - G2y ?
+    for (int i = 0; i < lRows; i++){
+      if (G2w[i] - rhs[i] > zerotol){
+        isFeasible = false;
+        break;
+      }
+    }
+    // G2 * id <= w ?
+    for (int i = 0; i < lRows; i++){
+      if (G2w[i] - uselessIneqs[i] > zerotol){
+        isFeasible = false;
+        break;
+      }
+    }
+
+    //  id <= v ?
+    // -id <= v ?
+    for (int i = 0; i < lCols; i++){
+      if (improvingDir[i] - uselessIneqs[lRows + i] > zerotol){
+        isFeasible = false;
+        break;
+      }
+      if (-improvingDir[i] - uselessIneqs[lRows + lCols + i] > zerotol){
+        isFeasible = false;
+        break;
+      }
+      if (!((improvingDir[i] >= currColLb[i] - zerotol) &&
+            (improvingDir[i] <= currColUb[i] + zerotol))){
+        isFeasible = false;
+        break;
+      }
+    }
+
+    delete[] G2w;
+
+    if (!isFeasible){
+      throw CoinError("The ID from LS is not feasible",
+		                  "findImprovingDirectionLocalSearch", "MibSCutGenerator");
+    }
+
+#endif
+  }
+
+  startTime = localModel_->broker_->subTreeTimer().getTime();
+
+  if (!foundSolution && 
+      (((branchPar == MibSBranchingStrategyLinking) && 
+        (localModel_->bS_->isLinkVarsFixed_)) ||
+      ((branchPar == MibSBranchingStrategyFractional))) && 
+        (localModel_->bS_->isIntegral_)) {
+      // This point MUST be separated so call the TypeOptSol 
+      // if TypeLocalSearch failed
+      // std::cout << "Local search failed! Trying Watermelon...\n";
+      startTime = localModel_->broker_->subTreeTimer().getTime();
+
+      foundSolution = findLowerLevelSolImprovingDirectionIC(uselessIneqs, 
+                        improvingDir, lpSol);
+
+      endTime = localModel_->broker_->subTreeTimer().getTime();
+
+      localModel_->cutStats.cpuMILP += endTime - startTime;
+
+      localModel_->cutStats.MILPCalls++;
+      
+      if (foundSolution) {
+        localModel_->cutStats.MILPSuccess++;
+        IMPROVING_DIRECTION w;
+        for (i = 0; i < lCols; i++){
+          if (fabs(improvingDir[i]) > zerotol){
+            w.idx.push_back(i);
+            w.vals.push_back(improvingDir[i]);
+          }
+        }
+
+        for (i = 0; i < lRows + 2 * lCols; i++){
+          if (fabs(uselessIneqs[i]) > zerotol){
+            w.uselessIneqsIdx.push_back(i);
+            w.uselessIneqsVals.push_back(uselessIneqs[i]);
+          }
+        }
+
+        for (i = 0; i < w.uselessIneqsVals.size(); i++){
+          quality += w.uselessIneqsVals[i];
+        }
+        w.quality = quality;
+        w.numIneqs = w.uselessIneqsVals.size();
+
+        feasImprDirs_.push_back(w);
+      } else {
+        foundSolution = false;
+        // This case may happen when we are using 
+        // improvingDirections to check Bilevel Feasibility
+        // and does not create issues
+        // assert(0);
+      }
+  }
+
+  if (foundSolution){
+
+    // if the ID comes from the LS we have a proof of feasibility
+    // for the IFD problem, then mark the ImprovingDirectionProblem
+    // as solved
+    localModel_->isImprovingDirectionProblemSolved = true;
+
+    std::sort(feasImprDirs_.begin(), feasImprDirs_.end());
+
+    ID = feasImprDirs_[0];
+    // printDirection(ID);
+    for (i = 0; i < ID.vals.size(); i++){
+      idx = ID.idx[i];
+      improvingDir[idx] = ID.vals[i];
+    }
+
+    for (i = 0; i < ID.uselessIneqsIdx.size(); i++){
+      idx = ID.uselessIneqsIdx[i];
+      uselessIneqs[idx] = ID.uselessIneqsVals[i];
+    }
+
+    // Add Feasible Improving Directions to seenImprovingDirections
+    // This part should be moved in MibSBilevel
+    int useImprovingDirPool = localModel_->MibSPar_->entry(
+          MibSParams::useImprovingDirectionPool);
+
+    if(useImprovingDirPool){
+      // std::cout << "Curr: " << localModel_->seenImprovingDirections.size() << "\n";
+      int maxIDSize = localModel_->MibSPar_->entry(
+          MibSParams::maxImprovingDirectionPoolSize);
+      if (localModel_->seenImprovingDirections.size() < maxIDSize){
+
+        for (std::vector<IMPROVING_DIRECTION>::iterator it = feasImprDirs_.begin(); 
+              it != feasImprDirs_.end(); ++it) {
+          localModel_->seenImprovingDirections.push_back(*it);
+        }
+
+        // std::cout << "Before: " << localModel_->seenImprovingDirections.size() << "\n";
+        
+        std::sort(localModel_->seenImprovingDirections.begin(), 
+                  localModel_->seenImprovingDirections.end());
+
+        localModel_->seenImprovingDirections.erase(
+            std::unique(localModel_->seenImprovingDirections.begin(), 
+                        localModel_->seenImprovingDirections.end()), 
+                        localModel_->seenImprovingDirections.end());
+
+        // std::cout << "After: " << localModel_->seenImprovingDirections.size() << "\n";
+
+        if (localModel_->seenImprovingDirections.size() > maxIDSize) {
+          localModel_->seenImprovingDirections.resize(maxIDSize);
+        }
+      }
+    }
+    feasImprDirs_.clear();
+  } 
+
+  delete[] AGxy;
+  delete[] llSol;
+  delete[] currColLb;
+  delete[] currColUb;
+  delete[] rhs;
+
+  localModel_->isCutGenerationDone = true;
+  localModel_->improvingDirectionFound = foundSolution;
+
+  return foundSolution;
 }

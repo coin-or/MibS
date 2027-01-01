@@ -204,6 +204,31 @@ MibSParams::createKeywordList() {
    keys_.push_back(make_pair(std::string("MibS_bilevelFreeSetTypeISIC"),
 			     AlpsParameter(AlpsIntPar, bilevelFreeSetTypeISIC)));
 
+   // feb233
+   keys_.push_back(make_pair(std::string("MibS_improvingDirectionType"),
+              AlpsParameter(AlpsIntPar, improvingDirectionType)));
+   
+   keys_.push_back(make_pair(std::string("MibS_maxNeighborhoodSize"),
+              AlpsParameter(AlpsIntPar, maxNeighborhoodSize)));
+   
+   keys_.push_back(make_pair(std::string("MibS_maxFeasImprovingDirections"),
+              AlpsParameter(AlpsIntPar, maxFeasImprovingDirections)));
+
+   keys_.push_back(make_pair(std::string("MibS_useLocalSearchDepthLb"),
+            AlpsParameter(AlpsIntPar, useLocalSearchDepthLb)));
+   
+   keys_.push_back(make_pair(std::string("MibS_useLocalSearchDepthUb"),
+            AlpsParameter(AlpsIntPar, useLocalSearchDepthUb)));
+
+   keys_.push_back(make_pair(std::string("MibS_useImprovingDirectionOracle"),
+              AlpsParameter(AlpsIntPar, useImprovingDirectionOracle)));
+   
+   keys_.push_back(make_pair(std::string("MibS_useImprovingDirectionPool"),
+              AlpsParameter(AlpsIntPar, useImprovingDirectionPool)));
+   
+   keys_.push_back(make_pair(std::string("MibS_maxImprovingDirectionPoolSize"),
+              AlpsParameter(AlpsIntPar, maxImprovingDirectionPoolSize)));
+
    //solve lower-level Parameters
    keys_.push_back(make_pair(std::string("MibS_solveSecondLevelEveryIteration"),
 			     AlpsParameter(AlpsIntPar, solveSecondLevelEveryIteration)));
@@ -399,7 +424,21 @@ MibSParams::setDefaultEntries() {
 
    setEntry(bilevelFreeSetTypeISIC, MibSBilevelFreeSetTypeISICWithLLOptSol);
 
-   setEntry(solveSecondLevelEveryIteration, PARAM_OFF);
+   // feb223
+
+   setEntry(improvingDirectionType, MibSImprovingDirectionTypeNotSet);
+
+   setEntry(maxNeighborhoodSize, PARAM_NOTSET);
+
+   setEntry(maxFeasImprovingDirections, PARAM_NOTSET);
+
+   setEntry(useLocalSearchDepthLb, -1);
+
+   setEntry(useLocalSearchDepthUb, -1);
+
+   //====================================================
+
+   setEntry(solveSecondLevelEveryIteration, PARAM_NOTSET);
 
    setEntry(solveSecondLevelEveryIterationRoot, PARAM_OFF);
 
@@ -420,6 +459,16 @@ MibSParams::setDefaultEntries() {
    setEntry(computeBestUBWhenLVarsFixed, PARAM_ON);
 
    setEntry(useLinkingSolutionPool, PARAM_ON);
+
+   // feb223
+
+   setEntry(useImprovingDirectionOracle, PARAM_OFF);
+
+   setEntry(useImprovingDirectionPool, PARAM_OFF);
+
+   setEntry(maxImprovingDirectionPoolSize, PARAM_NOTSET);
+
+   //====================================================
 
    setEntry(newPureIntCutDepthLb, -1);
 

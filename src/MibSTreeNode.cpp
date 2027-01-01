@@ -395,6 +395,7 @@ MibSTreeNode::process(bool isRoot, bool rampUp)
 	      tailOffTol = -1;
 	  } else{
 	      tailOffTol = BlisPar->entry(BlisParams::tailOff);
+        //   tailOffTol = 1e-7;
 	  }
 
 	  // The time limit is otherwise checked only when a subproblem is
@@ -776,6 +777,36 @@ MibSTreeNode::process(bool isRoot, bool rampUp)
                 ) {
 		lpStatus = static_cast<BlisLpStatus> 
 		    (generateConstraints(model, newConPool));
+
+        if (mibsModel->MibSPar_->entry(MibSParams::useImprovingDirectionOracle)){
+            // std::cout << "++++ Cut generation ended: "
+            //           << "Improving Direction Found: " 
+            //           << (mibsModel->improvingDirectionFound ? "YES" : "NO")
+            //           << std::endl;
+            // std::cout << "++++ Integer solution: "
+            //           << (mibsModel->bS_->isIntegral_ ? "YES" : "NO")
+            //           << std::endl;
+            // std::cout << "++++ Locally-optimal solution: "
+            //           << ((!mibsModel->improvingDirectionFound && mibsModel->bS_->isIntegral_) ? "YES" : "NO")
+            //           << std::endl;
+            // std::cout << "++++ Bilevel Created: "
+            //           << (mibsModel->isBilevelAlreadyCreated ? "YES" : "NO")
+            //           << std::endl;
+            // std::cout << "++++ Cut Generation Done: "
+            //           << (mibsModel->isCutGenerationDone ? "YES" : "NO")
+            //           << std::endl;
+            if (mibsModel->isCutGenerationDone &&
+                mibsModel->isImprovingDirectionProblemSolved &&
+                !mibsModel->improvingDirectionFound && 
+                mibsModel->bS_->isIntegral_){
+                // std::cout << "++++ Bilevel Feasible Solution!\n";
+                model->feasibleSolution(numIntInfs, numObjInfs);
+            }
+            mibsModel->isImprovingDirectionProblemSolved = false;
+            mibsModel->improvingDirectionFound = false;
+            mibsModel->isBilevelAlreadyCreated = false;
+            mibsModel->isCutGenerationDone = false;
+        }
 
 		if(bS->shouldPrune_){
 		    setStatus(AlpsNodeStatusFathomed);
